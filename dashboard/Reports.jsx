@@ -1,11 +1,36 @@
-import * as Rules from '../rules.js';
+import { threads } from './threads.js';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useQuery, useMutation } from '@tanstack/react-query';
-import { Eye, Heart, MessagesSquare, Users, Reply, RefreshCw, ArrowUpLeft } from 'lucide-react';
-import { api, Card, Input, Metrics, Modal, Primary, date, number, problem } from './shared';
+import {
+  ChevronDown,
+  ChevronLeft,
+  Eye,
+  Heart,
+  MessagesSquare,
+  Users,
+  Reply,
+  RefreshCw,
+  ArrowUpLeft,
+} from 'lucide-react';
+import {
+  Button,
+  Select,
+  Badge,
+  Switch,
+  api,
+  Card,
+  Input,
+  Metrics,
+  Modal,
+  Primary,
+  date,
+  number,
+  problem,
+} from './shared';
+
+import { title, metrics, count } from './post';
 
 const Library = lazy(() => import('./Library'));
-import { title, metrics, count } from './post';
 const colors = ['#6155dc', '#16b19f', '#f4ac52'];
 
 function Charts({ posts, sum, select }) {
@@ -38,13 +63,13 @@ function Charts({ posts, sum, select }) {
         <div className="p-5">
           <div className="bar">
             <h2>مقایسه پست‌ها</h2>
-            <select aria-label="شاخص نمودار" id="metric" value={metric} onChange={(e) => set(e.target.value)}>
-              {Object.entries(metrics).map(([k, v]) => (
-                <option key={k} value={k}>
-                  {v}
-                </option>
-              ))}
-            </select>
+            <Select
+              label="شاخص نمودار"
+              id="metric"
+              value={metric}
+              onChange={set}
+              options={Object.entries(metrics)}
+            />
           </div>
           <div className="relative mt-5 flex h-48 items-end justify-around" id="postChart">
             <div className="absolute inset-0 bottom-7 flex flex-col justify-between pointer-events-none">
@@ -53,7 +78,7 @@ function Charts({ posts, sum, select }) {
               ))}
             </div>
             {recent.map((p, i) => (
-              <button
+              <Button
                 key={p.id}
                 onClick={() => select(p)}
                 title={title(p) + ' · ' + count(p[metric])}
@@ -73,7 +98,7 @@ function Charts({ posts, sum, select }) {
                   style={{ height: Math.max(p[metric] ? 3 : 0, (p[metric] * 136) / max) + 'px' }}
                 />
                 <span className="text-slate-500 text-xs pt-3">{number(i + 1)}</span>
-              </button>
+              </Button>
             ))}
           </div>
         </div>
@@ -112,6 +137,46 @@ function Charts({ posts, sum, select }) {
   );
 }
 
+function Comment({ node, depth = 0 }) {
+  const [closed, collapse] = useState(false);
+  const name = node.name || node.slug || 'کاربر لینکدین';
+  const Toggle = closed ? ChevronLeft : ChevronDown;
+  return (
+    <li className="thread" data-depth={depth}>
+      <article className={'commentLine flex gap-3 ' + (!node.match ? 'contextOnly' : '')}>
+        <span className="threadAvatar" aria-hidden="true">
+          {name[0]}
+        </span>
+        <div className="flex-1 space-y-1">
+          <div className="flex gap-2 items-center flex-wrap">
+            <b dir="auto" className="wrap-anywhere">
+              {name}
+            </b>
+            {node.mine && <Badge>خودم</Badge>}
+            {!node.match && <small>برای نمایش زمینه</small>}
+          </div>
+          <p dir="auto" className="whitespace-pre-line wrap-anywhere">
+            {node.body}
+          </p>
+          {node.children.length > 0 && (
+            <Button className="threadToggle" aria-expanded={!closed} onClick={() => collapse(!closed)}>
+              <Toggle size={15} />
+              {number(node.children.length)} پاسخ
+            </Button>
+          )}
+        </div>
+      </article>
+      {!closed && node.children.length > 0 && (
+        <ol className={depth < 3 ? 'replies' : ''}>
+          {node.children.map((child) => (
+            <Comment key={child.id} node={child} depth={depth + 1} />
+          ))}
+        </ol>
+      )}
+    </li>
+  );
+}
+
 function Discussion({ post, owner, close, campaign, existing }) {
   const [search, query] = useState('');
   const [only, filter] = useState(false);
@@ -137,8 +202,7 @@ function Discussion({ post, owner, close, campaign, existing }) {
       return all;
     },
   });
-  const q = Rules.norm(search);
-  const rows = comments.filter((c) => (!only || !c.mine) && Rules.norm(c.name + ' ' + c.body).includes(q));
+  const { roots, count } = threads(comments, search, only, limit);
   return (
     <Modal title="گفت‌وگوهای پست" id="discussion" close={close}>
       <p dir="auto" className="whitespace-pre-line max-h-36 overflow-auto wrap-anywhere">
@@ -164,12 +228,11 @@ function Discussion({ post, owner, close, campaign, existing }) {
       />
       <div className="bar my-4">
         <label className="check">
-          <input
+          <Switch
             id="excludeMe"
-            type="checkbox"
             checked={only}
-            onChange={(e) => {
-              filter(e.target.checked);
+            onCheckedChange={(on) => {
+              filter(on);
               more(30);
             }}
           />
@@ -180,26 +243,19 @@ function Discussion({ post, owner, close, campaign, existing }) {
             ? problem(error)
             : isPending
               ? 'در حال دریافت…'
-              : number(rows.length) + ' نتیجه از ' + number(post.loaded) + ' مورد'}
+              : number(count) + ' نتیجه از ' + number(post.loaded) + ' مورد'}
         </p>
       </div>
-      {rows.slice(0, limit).map((c, i) => (
-        <div className="commentLine border-t py-4 flex gap-3" key={i}>
-          <span className="bg-indigo-50 rounded-full size-10 shrink-0 text-primary grid place-content-center">
-            {(c.name || c.slug || '؟')[0]}
-          </span>
-          <div>
-            <b>{c.name || c.slug || 'کاربر لینکدین'}</b> {c.mine && <span className="pill">خودم</span>}
-            <p dir="auto" className="whitespace-pre-line wrap-anywhere">
-              {c.body}
-            </p>
-          </div>
-        </div>
-      ))}
-      {limit < rows.length && (
-        <button className="btn" onClick={() => more(limit + 30)}>
+      {!isPending && !error && !count && <p className="text-center p-5">کامنتی برای نمایش نیست.</p>}
+      <ol key={search + String(only)} className="space-y-4" aria-label="درخت کامنت‌ها">
+        {roots.map((node) => (
+          <Comment key={node.id} node={node} />
+        ))}
+      </ol>
+      {limit < count && (
+        <Button className="btn" onClick={() => more(limit + 30)}>
           نمایش بیشتر
-        </button>
+        </Button>
       )}
     </Modal>
   );
@@ -266,13 +322,12 @@ export default function Reports({ data, edit, visible }) {
         </div>
         <div className="bar">
           <label className="check text-slate-600">
-            <input
-              type="checkbox"
+            <Switch
               id="autoSync"
               checked={auto}
-              onChange={(e) => {
-                toggle(e.target.checked);
-                localStorage.setItem('autoSync', e.target.checked ? 'on' : 'off');
+              onCheckedChange={(on) => {
+                toggle(on);
+                localStorage.setItem('autoSync', on ? 'on' : 'off');
               }}
             />
             هر ۱۵ دقیقه در تب فعال
@@ -325,13 +380,14 @@ export default function Reports({ data, edit, visible }) {
       </Suspense>
       <div className="text-center">
         {sync.older && !running && !sync.total && !issue && <p>پست قدیمی‌تری پیدا نشد.</p>}
-        <button id="older" className="btn" disabled={running || !owner} onClick={() => mutate(true)}>
+        <Button id="older" className="btn" disabled={running || !owner} onClick={() => mutate(true)}>
           دریافت پست‌های قدیمی‌تر
-        </button>
+        </Button>
       </div>
       {post && (
         <Discussion
-          {...{ post, owner, campaign }}
+          post={posts.find((item) => item.id === post.id) || post}
+          {...{ owner, campaign }}
           existing={data.keys.includes(post.id)}
           close={() => select(null)}
         />

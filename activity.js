@@ -4,11 +4,17 @@ import { SEL, extractComments } from './bot.js';
 const analytics = 'main a[href*="/analytics/post-summary/"]';
 const limit = 12;
 
+let initialized = false;
 function tables() {
   const db = database();
+  if (initialized) return db;
   db.exec('CREATE TABLE IF NOT EXISTS activity (owner TEXT, id TEXT, details TEXT, synced INTEGER, PRIMARY KEY(owner,id));' +
     'CREATE TABLE IF NOT EXISTS comments (owner TEXT, post TEXT, uid TEXT, name TEXT, slug TEXT, body TEXT, PRIMARY KEY(owner,post,uid));' +
     'CREATE INDEX IF NOT EXISTS by_author ON comments(owner,slug)');
+  if (!db.query('PRAGMA table_info(comments)').all().some(column => column.name === 'parent_uid')) {
+    db.exec('ALTER TABLE comments ADD COLUMN parent_uid TEXT');
+  }
+  initialized = true;
   return db;
 }
 
@@ -22,21 +28,23 @@ function report(owner) {
 }
 
 function listComments(owner, id, offset) {
-  const rows = tables().query('SELECT name,slug,body FROM comments WHERE owner=? AND post=? ORDER BY rowid LIMIT 50 OFFSET ?')
+  const rows = tables().query('SELECT uid AS id,parent_uid AS parentId,name,slug,body FROM comments WHERE owner=? AND post=? ORDER BY rowid LIMIT 50 OFFSET ?')
     .all(owner, id, offset);
-  return rows.map(({ name, slug, body }) => ({ name, slug, body, mine: slug === owner }));
+  return rows.map(row => ({ ...row, mine: row.slug === owner }));
 }
 
 function savePost(owner, post, items) {
   const db = tables();
-  const insert = db.query('INSERT OR REPLACE INTO comments VALUES(?,?,?,?,?,?)');
+  const insert = db.query('INSERT INTO comments(owner,post,uid,name,slug,body,parent_uid) VALUES(?,?,?,?,?,?,?) ' +
+    'ON CONFLICT(owner,post,uid) DO UPDATE SET name=excluded.name,slug=excluded.slug,body=excluded.body,' +
+    'parent_uid=COALESCE(excluded.parent_uid,comments.parent_uid)');
   db.exec('BEGIN IMMEDIATE');
   try {
     const partial = post.total == null || items.length < post.total;
     // Keep previously seen comments when LinkedIn returns a truncated page.
     if (!partial) db.query('DELETE FROM comments WHERE owner=? AND post=?').run(owner, post.id);
     for (const c of items) {
-      insert.run(owner, post.id, c.id || JSON.stringify([c.slug, c.text]), c.name, c.slug, c.text);
+      insert.run(owner, post.id, c.id || JSON.stringify([c.slug, c.text]), c.name, c.slug, c.text, c.parentId || null);
     }
     const counts = db.query('SELECT count(*) AS loaded,count(*) FILTER (WHERE slug=owner) AS mine FROM comments WHERE owner=? AND post=?')
       .get(owner, post.id);
@@ -116,7 +124,7 @@ async function collect(page, post) {
   let idle = 0;
   for (let round = 0; round < 40 && idle < 2; round++) {
     const before = result.size;
-    for (const c of await extractComments(page)) {
+    for (const c of await extractComments(page, true)) {
       if (c.text || c.slug) result.set(c.id || JSON.stringify([c.slug, c.text]), c);
     }
     if (post.total && result.size >= post.total) break;

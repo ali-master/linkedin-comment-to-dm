@@ -1,8 +1,11 @@
-import { lazy, Suspense, useState } from 'react';
+import { CSPProvider } from '@base-ui/react/csp-provider';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider, useMutation, useQuery } from '@tanstack/react-query';
 import { DirectionProvider } from '@base-ui/react/direction-provider';
 import {
+  Sun,
+  Moon,
   PanelTop,
   ChartNoAxesCombined,
   Settings2,
@@ -11,9 +14,61 @@ import {
   RefreshCw,
   MessagesSquare,
 } from 'lucide-react';
-import { api, auth, problem, flags, Modal, Primary, Input, Tabs, number } from './shared';
+import {
+  ConfirmProvider,
+  useConfirm,
+  Button,
+  Select,
+  Badge,
+  Switch,
+  api,
+  auth,
+  problem,
+  flags,
+  Modal,
+  Primary,
+  Input,
+  Tabs,
+  number,
+} from './shared';
 import Reports from './Reports';
 import './style.css';
+
+const systemTheme = window.matchMedia('(prefers-color-scheme: dark)');
+function applyTheme() {
+  const dark = (localStorage.getItem('theme') || (systemTheme.matches ? 'dark' : 'light')) === 'dark';
+  document.documentElement.classList.toggle('dark', dark);
+  return dark;
+}
+applyTheme();
+
+function ThemeButton() {
+  const [dark, setDark] = useState(() => document.documentElement.classList.contains('dark'));
+  useEffect(() => {
+    const update = () => setDark(applyTheme());
+    window.addEventListener('storage', update);
+    systemTheme.addEventListener('change', update);
+    return () => {
+      window.removeEventListener('storage', update);
+      systemTheme.removeEventListener('change', update);
+    };
+  }, []);
+  const label = dark ? 'حالت روشن' : 'حالت تاریک';
+  return (
+    <Button
+      id="theme"
+      className="icon"
+      aria-label={label}
+      title={label}
+      onClick={() => {
+        localStorage.setItem('theme', dark ? 'light' : 'dark');
+        setDark(applyTheme());
+      }}
+    >
+      {dark ? <Sun size={18} /> : <Moon size={18} />}
+    </Button>
+  );
+}
 
 const Studio = lazy(() => import('./Studio'));
 const Editor = lazy(() => import('./Editor'));
@@ -22,13 +77,14 @@ const client = new QueryClient({
 });
 
 function Settings({ data, save, close, error, pending }) {
-  function submit(e) {
+  const confirm = useConfirm();
+  async function submit(e) {
     e.preventDefault();
     const values = new FormData(e.target);
     if (
       data.dryRun &&
       !values.has('dryRun') &&
-      !confirm('ارسال واقعی پیام و دعوت برای کمپین‌های فعال مجاز شود؟')
+      !(await confirm('ارسال واقعی پیام و دعوت برای کمپین‌های فعال مجاز شود؟'))
     )
       return;
     save({
@@ -54,7 +110,7 @@ function Settings({ data, save, close, error, pending }) {
         </label>
         {flags.map((key, i) => (
           <label className="check" key={key}>
-            <input id={key} type="checkbox" name={key} defaultChecked={data[key]} />
+            <Switch id={key} name={key} defaultChecked={data[key]} />
             {
               [
                 'اجرای خودکار کمپین‌ها',
@@ -75,13 +131,14 @@ function Settings({ data, save, close, error, pending }) {
           ].map(([key, title, values]) => (
             <label key={key}>
               {title}
-              <select id={key} name={key} defaultValue={data[key + 'Seconds']}>
-                {[...new Set(values)].map((n) => (
-                  <option key={n} value={n}>
-                    {n ? number(n) + ' ثانیه' : 'بازه قبلی'}
-                  </option>
-                ))}
-              </select>
+              <Select
+                id={key}
+                label={title}
+                name={key}
+                defaultValue={data[key + 'Seconds']}
+                full
+                options={[...new Set(values)].map((n) => [n, n ? number(n) + ' ثانیه' : 'بازه قبلی'])}
+              />
             </label>
           ))}
         </div>
@@ -142,14 +199,15 @@ function Workspace({ data, refresh }) {
             استودیو لینکدین
           </h1>
           <div className="flex items-center gap-2">
-            <span className={'pill ' + (!data.dryRun ? 'warn' : '')} id="mode">
+            <Badge className={'pill ' + (!data.dryRun ? 'warn' : '')} id="mode">
               <Lock size={15} />
               {data.dryRun ? 'قفل ارسال روشن' : 'قفل ارسال باز'}
-            </span>
-            <button className="icon" aria-label="تازه‌سازی" id="refresh" onClick={refresh}>
+            </Badge>
+            <ThemeButton />
+            <Button className="icon" aria-label="تازه‌سازی" id="refresh" onClick={refresh}>
               <RefreshCw size={17} />
-            </button>
-            <button
+            </Button>
+            <Button
               className="btn rounded-full"
               aria-label="تنظیمات"
               id="settings"
@@ -160,7 +218,7 @@ function Workspace({ data, refresh }) {
             >
               <Settings2 size={17} />
               <span className="hidden sm:inline">تنظیمات</span>
-            </button>
+            </Button>
           </div>
         </div>
       </header>
@@ -225,9 +283,9 @@ function App() {
     return (
       <div className="wrap py-10">
         {problem(error)}{' '}
-        <button className="btn" onClick={() => refetch()}>
+        <Button className="btn" onClick={() => refetch()}>
           تلاش مجدد
-        </button>
+        </Button>
       </div>
     );
   if (!data) return <p className="text-center p-16">در حال بارگذاری…</p>;
@@ -237,7 +295,11 @@ function App() {
 createRoot(document.getElementById('root')).render(
   <QueryClientProvider client={client}>
     <DirectionProvider direction="rtl">
-      <App />
+      <CSPProvider disableStyleElements>
+        <ConfirmProvider>
+          <App />
+        </ConfirmProvider>
+      </CSPProvider>
     </DirectionProvider>
   </QueryClientProvider>,
 );

@@ -19,8 +19,14 @@
   --color-ring: #7976ed;
   --color-border: #e2e5ef;
   --color-input: #dce1ec;
+  --color-popover: #fff;
+  --color-popover-foreground: #19213b;
+  --color-accent: #eeeefe;
+  --color-accent-foreground: #4136ba;
+  --color-destructive: #dc3152;
 }
 :root {
+  --input: var(--color-input);
   --card: #fff;
   --muted: #f1f3fa;
   --foreground: #19213b;
@@ -37,7 +43,6 @@
     @apply bg-[#f7f8fc] text-foreground font-sans text-sm leading-7;
   }
   button,
-  select,
   input[type='checkbox'],
   input[type='radio'] {
     cursor: pointer;
@@ -59,14 +64,11 @@
   small {
     @apply text-slate-500 text-sm;
   }
-  select {
-    @apply max-w-full bg-white px-3 py-2 border rounded-xl;
-  }
   label {
     @apply grid gap-1 font-medium;
   }
   dialog {
-    @apply m-auto max-w-[95vw] max-h-[92dvh] rounded-3xl p-4 sm:p-6 shadow-2xl text-foreground overscroll-contain;
+    @apply m-auto max-w-[95vw] max-h-[92dvh] rounded-2xl bg-card shadow-2xl text-foreground overscroll-contain;
   }
   dialog::backdrop {
     background: #151c3d66;
@@ -162,4 +164,217 @@
 }
 [data-slot='halo-input-shell']:has(#postSearch) {
   width: min(220px, 100%);
+}
+
+:root.dark {
+  color-scheme: dark;
+  --background: #101320;
+  --card: #1b2032;
+  --foreground: #f0f2fc;
+  --muted: #252b41;
+  --muted-foreground: #acb7d0;
+  --border: #343c55;
+  --ring: #a8a2ff;
+  --color-card: var(--card);
+  --color-card-foreground: var(--foreground);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-primary: #b6adff;
+  --color-border: var(--border);
+  --color-ring: var(--ring);
+  --color-input: #30374f;
+  --color-popover: #20263a;
+  --color-popover-foreground: var(--foreground);
+  --color-accent: #363760;
+  --color-accent-foreground: #e5e3ff;
+  --color-slate-50: #161b2c;
+  --color-slate-500: #adb9d1;
+  --color-slate-600: #c0cae0;
+  --color-indigo-50: #2a2e54;
+  --color-indigo-200: #4a4989;
+  --color-indigo-300: #7979cd;
+  --color-indigo-950: #ecebff;
+  --color-emerald-50: #103631;
+  --color-emerald-100: #245247;
+  --color-emerald-800: #79e1bf;
+  --color-rose-50: #432536;
+  --color-rose-500: #ff91ac;
+  --color-rose-600: #ff93ae;
+  --color-rose-700: #ffaec0;
+  --color-sky-50: #193753;
+  --color-sky-600: #78ccfb;
+  --color-teal-50: #143937;
+  --color-teal-600: #5de3cc;
+  --color-amber-50: #392f26;
+  --color-amber-200: #70502a;
+  --color-amber-600: #ffc471;
+  --color-amber-900: #ffd291;
+}
+.dark body {
+  background: var(--background);
+}
+.dark dialog::backdrop {
+  background: #080b17b8;
+}
+.dark
+  :is(
+    .text-indigo-600,
+    .text-indigo-700,
+    .branch[aria-pressed='true'],
+    #reactions button[aria-pressed='true']
+  ) {
+  color: var(--color-primary);
+}
+.dark :is(.btn, .icon, .branch, .bg-white) {
+  background-color: var(--card);
+}
+.dark [data-slot='halo-tabs-list'] {
+  background: var(--muted);
+}
+.dark [data-slot='halo-tabs-indicator'] {
+  background: var(--card);
+}
+.dark [data-slot='halo-input-shell'] > div:last-child {
+  background: var(--color-slate-50) !important;
+}
+.dark [data-slot='halo-select-trigger'] {
+  background: var(--muted) !important;
+}
+.dark [data-slot='halo-card-surface'] {
+  box-shadow: 0 6px 16px #0508182b;
+}
+[data-slot='halo-select-trigger'] {
+  text-align: start;
+  letter-spacing: 0;
+}
+[data-slot='halo-switch'][data-checked] {
+  background: linear-gradient(110deg, #574be3, #7666ef 60%, #4185dd);
+}
+[data-slot='select-content'] {
+  min-width: min(max(13rem, var(--anchor-width)), var(--available-width));
+  background: var(--color-popover);
+  padding: 4px;
+  max-height: min(18rem, var(--available-height));
+}
+[data-slot='halo-select-item'] {
+  cursor: pointer;
+}
+[data-slot='halo-select-item'][aria-selected='true'] {
+  color: var(--color-primary);
+  background: var(--color-indigo-50);
+}
+[data-slot='halo-select-item'][data-highlighted] {
+  background: var(--color-accent);
+}
+[data-slot='halo-compact-button']:is(.btn, .icon, .branch) {
+  box-shadow:
+    0 1px 3px #11183b09,
+    inset 0 1px 0 #ffffff0f;
+  transition:
+    background 0.16s,
+    border-color 0.16s,
+    box-shadow 0.16s;
+}
+[data-slot='halo-compact-button']:is(.btn, .icon, .branch):hover {
+  border-color: var(--ring);
+  box-shadow: 0 1px 6px #8b5cf61c;
+  background-color: var(--muted);
+}
+.thread > article {
+  padding: 1rem;
+  background: var(--color-slate-50);
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+}
+.threadAvatar {
+  @apply size-10 shrink-0 rounded-full bg-indigo-50 text-primary grid place-content-center font-bold;
+}
+.threadToggle {
+  @apply inline-flex items-center gap-1 text-primary text-xs font-semibold py-1;
+}
+.replies {
+  margin-inline-start: 2.2rem;
+}
+.replies > .thread {
+  position: relative;
+  padding: 0.6rem 1.65rem 0 0;
+}
+.replies > .thread::before,
+.replies > .thread::after {
+  content: '';
+  position: absolute;
+  inset-inline-start: 0;
+  top: 0;
+  border-inline-start: 2px solid var(--color-indigo-200);
+}
+.replies > .thread::before {
+  width: 1.55rem;
+  height: 2.75rem;
+  border-bottom: 2px solid var(--color-indigo-200);
+  border-end-start-radius: 1rem;
+}
+.replies > .thread:not(:last-child)::after {
+  bottom: 0;
+}
+.replies article {
+  background: var(--card);
+  padding: 0.75rem;
+}
+.replies .threadAvatar {
+  @apply bg-teal-50 text-teal-600 size-8;
+}
+.contextOnly {
+  border-style: dashed !important;
+}
+@media (max-width: 540px) {
+  header .wrap {
+    justify-content: center;
+  }
+  header .wrap > div {
+    gap: 0.35rem;
+  }
+  #discussion .replies {
+    margin-inline-start: 0.6rem;
+  }
+  .replies > .thread {
+    padding-inline-start: 0.9rem;
+  }
+  .replies > .thread::before {
+    width: 0.9rem;
+  }
+  .thread > article {
+    padding: 0.6rem;
+    gap: 0.45rem;
+  }
+  .replies .threadAvatar {
+    display: none;
+  }
+}
+
+[data-slot='halo-badge'].pill {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+[data-slot='halo-badge'] > span:last-child span {
+  gap: 0.3rem;
+  letter-spacing: normal;
+  font-size: 0.78rem;
+}
+#mode span {
+  color: var(--color-emerald-800);
+}
+#mode.warn span {
+  color: var(--color-amber-900);
+}
+#postForm [aria-pressed][role='radio'],
+#draft,
+#auto {
+  white-space: nowrap;
+  padding-inline: 12px;
+}
+[data-slot='select-content'] [role='listbox'] {
+  scrollbar-width: thin;
 }

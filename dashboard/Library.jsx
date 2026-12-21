@@ -7,7 +7,7 @@ import {
   useReactTable,
 } from '@tanstack/react-table';
 import { Search, MessageSquare, Plus } from 'lucide-react';
-import { Card, Empty, Input, number } from './shared';
+import { Button, Select, Card, Empty, Input, number } from './shared';
 import { title, metrics, count } from './post';
 const columns = [
   { accessorKey: 'text', filterFn: (row, id, q) => Rules.norm(row.getValue(id)).includes(Rules.norm(q)) },
@@ -39,17 +39,13 @@ export default function Library({ posts, select, campaign, data, running }) {
             placeholder="جست‌وجو در پست‌ها…"
             onChange={(e) => table.getColumn('text').setFilterValue(e.target.value)}
           />
-          <select
-            aria-label="مرتب‌سازی"
-            onChange={(e) => table.setSorting(e.target.value ? [{ id: e.target.value, desc: true }] : [])}
-          >
-            <option value="">جدیدترین</option>
-            {Object.entries(metrics).map(([k, v]) => (
-              <option key={k} value={k}>
-                بیشترین {v}
-              </option>
-            ))}
-          </select>
+          <Select
+            id="sortPosts"
+            label="مرتب‌سازی"
+            value={table.getState().sorting[0]?.id || ''}
+            onChange={(id) => table.setSorting(id ? [{ id, desc: true }] : [])}
+            options={[['', 'جدیدترین'], ...Object.entries(metrics).map(([k, v]) => [k, 'بیشترین ' + v])]}
+          />
         </div>
       </div>
       <div id="postRows">
@@ -59,22 +55,22 @@ export default function Library({ posts, select, campaign, data, running }) {
               {number(index + 1)}
             </span>
             <div className="w-full sm:flex-1">
-              <button
+              <Button
                 dir="auto"
                 className="postLabel text-start truncate max-w-full hover:text-primary"
                 onClick={() => select(p)}
               >
                 {title(p)}
-              </button>
+              </Button>
               <p className="text-xs">
                 {count(p.impressions)} نمایش　·　{count(p.reactions)} واکنش　·　{count(p.reposts)} بازنشر
               </p>
             </div>
-            <button className="openComments btn bg-muted border-transparent" onClick={() => select(p)}>
+            <Button className="openComments btn bg-muted border-transparent" onClick={() => select(p)}>
               <MessageSquare size={16} />
               {number(p.loaded)} {p.partial && (p.total == null ? '(ناقص)' : 'از ' + number(p.total))} کامنت
-            </button>
-            <button className="btn text-primary" onClick={() => campaign(p)}>
+            </Button>
+            <Button className="btn text-primary" onClick={() => campaign(p)}>
               {data.keys.includes(p.id) ? (
                 'ویرایش کمپین'
               ) : (
@@ -83,7 +79,7 @@ export default function Library({ posts, select, campaign, data, running }) {
                   کمپین
                 </>
               )}
-            </button>
+            </Button>
           </div>
         ))}
         {!table.getRowModel().rows.length && (
@@ -91,17 +87,17 @@ export default function Library({ posts, select, campaign, data, running }) {
         )}
         {table.getPageCount() > 1 && (
           <div className="bar p-4">
-            <button
+            <Button
               className="btn"
               disabled={!table.getCanPreviousPage()}
               onClick={() => table.previousPage()}
             >
               قبلی
-            </button>
+            </Button>
             {number(table.getState().pagination.pageIndex + 1)} از {number(table.getPageCount())}
-            <button className="btn" disabled={!table.getCanNextPage()} onClick={() => table.nextPage()}>
+            <Button className="btn" disabled={!table.getCanNextPage()} onClick={() => table.nextPage()}>
               بعدی
-            </button>
+            </Button>
           </div>
         )}
       </div>

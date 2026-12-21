@@ -1,6 +1,16 @@
-import { useEffect, useRef } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { HaloButton } from './ui/halo-button';
+import {
+  HaloSelect,
+  HaloSelectTrigger,
+  HaloSelectItem,
+  HaloSelectValue,
+  HaloSelectContent,
+  HaloSelectTrailingIndicator,
+} from './ui/halo-select';
+import { HaloSwitch } from './ui/halo-switch';
+import { HaloBadge } from './ui/halo-badge';
 import { HaloCard } from './ui/halo-card';
 import { HaloInput, HaloTextarea } from './ui/halo-input';
 import { HaloTabs, HaloTabsList, HaloTabsTrigger, HaloTabsIndicator } from './ui/halo-tabs';
@@ -74,6 +84,79 @@ export async function upload(file) {
   return res.json();
 }
 
+const DialogHost = createContext(undefined);
+const ConfirmContext = createContext(null);
+export const useConfirm = () => useContext(ConfirmContext);
+
+export function ConfirmProvider({ children }) {
+  const [request, setRequest] = useState(null);
+  function confirm(message) {
+    return new Promise((resolve) => setRequest({ message, resolve }));
+  }
+  function finish(ok) {
+    request.resolve(ok);
+    setRequest(null);
+  }
+  return (
+    <ConfirmContext.Provider value={confirm}>
+      {children}
+      {request && (
+        <Modal id="confirm" title="تأیید تغییر" close={() => finish(false)}>
+          <p className="text-foreground">{request.message}</p>
+          <div className="bar mt-6">
+            <Button className="btn" onClick={() => finish(false)}>
+              انصراف
+            </Button>
+            <Primary onClick={() => finish(true)}>تأیید و ادامه</Primary>
+          </div>
+        </Modal>
+      )}
+    </ConfirmContext.Provider>
+  );
+}
+
+export function Select({ id, label, options, value, defaultValue, onChange, name, full = false }) {
+  const host = useContext(DialogHost);
+  const items = options.map(([key, text]) => ({ value: String(key), label: text }));
+  return (
+    <HaloSelect
+      name={name}
+      items={items}
+      disabled={!items.length}
+      className={full ? 'w-full' : 'max-w-full'}
+      placeholder="موردی موجود نیست"
+      value={value === undefined ? undefined : String(value)}
+      defaultValue={defaultValue === undefined ? undefined : String(defaultValue)}
+      onValueChange={(next) => {
+        if (next != null) onChange?.(next);
+      }}
+    >
+      <HaloSelectTrigger id={id} aria-label={label} className={full ? 'w-full max-w-full' : 'w-full'}>
+        <HaloSelectValue>
+          {(key) => items.find((item) => item.value === key)?.label || 'موردی موجود نیست'}
+        </HaloSelectValue>
+        <HaloSelectTrailingIndicator />
+      </HaloSelectTrigger>
+      <HaloSelectContent container={host} dir="rtl">
+        {items.map((item, index) => (
+          <HaloSelectItem
+            key={item.value}
+            data-value={item.value}
+            value={item.value}
+            label={item.label}
+            index={index}
+          >
+            {item.label}
+          </HaloSelectItem>
+        ))}
+      </HaloSelectContent>
+    </HaloSelect>
+  );
+}
+
+export const Button = (props) => <HaloButton compact type="button" staggerLabel={false} {...props} />;
+export const Badge = (props) => <HaloBadge layout={false} interactive={false} {...props} />;
+export const Switch = (props) => <HaloSwitch size="sm" data-control={props.id} {...props} />;
 export const Primary = (props) => (
   <HaloButton type="button" className="primary" staggerLabel={false} {...props} />
 );
@@ -116,15 +199,21 @@ export function Modal({ id, title, close, children, wide = false }) {
         close?.();
       }}
     >
-      <div className="bar border-b pb-3 mb-5">
-        <h2>{title}</h2>
-        {close && (
-          <button className="close icon" onClick={close} aria-label="بستن">
-            <X size={18} />
-          </button>
-        )}
-      </div>
-      {children}
+      <DialogHost.Provider value={ref}>
+        <Card>
+          <div className="p-4 sm:p-6">
+            <div className="bar border-b pb-3 mb-5">
+              <h2>{title}</h2>
+              {close && (
+                <Button className="close icon" onClick={close} aria-label="بستن">
+                  <X size={18} />
+                </Button>
+              )}
+            </div>
+            {children}
+          </div>
+        </Card>
+      </DialogHost.Provider>
     </dialog>
   );
 }

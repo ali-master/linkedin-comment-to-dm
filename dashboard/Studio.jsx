@@ -1,7 +1,23 @@
 import { useState } from 'react';
 import { useInfiniteQuery, useMutation } from '@tanstack/react-query';
 import { Send, Users, UserPlus, FilePenLine, Layers, Plus, Play, Copy } from 'lucide-react';
-import { api, Card, Empty, Metrics, Modal, Primary, Tabs, number, date, problem, reactions } from './shared';
+import {
+  useConfirm,
+  Button,
+  Select,
+  Badge,
+  api,
+  Card,
+  Empty,
+  Metrics,
+  Modal,
+  Primary,
+  Tabs,
+  number,
+  date,
+  problem,
+  reactions,
+} from './shared';
 import { AnalyticsLineChart } from './ui/analytics-chart';
 
 const statuses = { dm_envoye: 'دایرکت ارسال شد', invite: 'دعوت ارسال شد', deja_recu: 'قبلاً دریافت شده' };
@@ -37,30 +53,30 @@ function History({ data }) {
         <div className="bar">
           <h2>روند ارسال روزانه</h2>
           <div className="bar">
-            <select aria-label="فیلتر پست" id="filter" onChange={(e) => filter(e.target.value)}>
-              <option value="">همه پست‌ها</option>
-              {data.keys.map((key, i) => (
-                <option key={key} value={key}>
-                  {label(data, i)}
-                </option>
-              ))}
-            </select>
-            <select aria-label="نوع ارسال" id="statusFilter" onChange={(e) => choose(e.target.value)}>
-              <option value="dm_envoye">دایرکت</option>
-              <option value="invite">دعوت</option>
-            </select>
-            <select
-              aria-label="بازه نمودار"
+            <Select
+              label="فیلتر پست"
+              id="filter"
+              value={post}
+              onChange={filter}
+              options={[['', 'همه پست‌ها'], ...data.keys.map((key, i) => [key, label(data, i)])]}
+            />
+            <Select
+              label="نوع ارسال"
+              id="statusFilter"
+              value={status}
+              onChange={choose}
+              options={[
+                ['dm_envoye', 'دایرکت'],
+                ['invite', 'دعوت'],
+              ]}
+            />
+            <Select
+              label="بازه نمودار"
               id="range"
               value={range}
-              onChange={(e) => period(+e.target.value)}
-            >
-              {[7, 30, 90].map((n) => (
-                <option key={n} value={n}>
-                  {number(n)} روز اخیر
-                </option>
-              ))}
-            </select>
+              onChange={(value) => period(+value)}
+              options={[7, 30, 90].map((n) => [n, number(n) + ' روز اخیر'])}
+            />
           </div>
         </div>
         <p className="mt-4">
@@ -103,7 +119,7 @@ function History({ data }) {
             <p>{r.commentaire}</p>
             {r.message && <div className="msg">{r.message}</div>}
           </div>
-          <span className="pill">{statuses[r.statut] || r.statut}</span>
+          <Badge className="pill">{statuses[r.statut] || r.statut}</Badge>
           <small>{date(r.date)}</small>
         </div>
       ))}
@@ -138,24 +154,18 @@ function Inbox({ data, post, choose }) {
   return (
     <section id="inbox">
       <div className="bar p-5">
-        <select
-          aria-label="پست پیش‌نویس"
+        <Select
+          label="پست پیش‌نویس"
           id="draftPost"
           value={post}
-          onChange={(e) => {
-            choose(+e.target.value);
+          onChange={(value) => {
+            choose(+value);
             set('');
           }}
-        >
-          {data.posts.map(
-            (p, i) =>
-              p.mode !== 'auto' && (
-                <option value={i} key={i}>
-                  {label(data, i)} · {number(data.queued[i])}
-                </option>
-              ),
+          options={data.posts.flatMap((p, i) =>
+            p.mode === 'auto' ? [] : [[i, label(data, i) + ' · ' + number(data.queued[i])]],
           )}
-        </select>
+        />
         <p role="status">{notice}</p>
       </div>
       <div id="draftRows">
@@ -175,7 +185,7 @@ function Inbox({ data, post, choose }) {
                 {o.reaction && reactions[o.reaction]?.[0]} {o.reply}
               </p>
             </div>
-            <button
+            <Button
               className="btn"
               onClick={async () => {
                 try {
@@ -188,7 +198,7 @@ function Inbox({ data, post, choose }) {
             >
               <Copy size={16} />
               کپی متن
-            </button>
+            </Button>
             {!data.headless && (
               <Primary disabled={compose.isPending} onClick={() => compose.mutate(id)}>
                 درج در چت بدون ارسال
@@ -198,15 +208,16 @@ function Inbox({ data, post, choose }) {
         ))}
       </div>
       {drafts.hasNextPage && (
-        <button className="btn m-3" disabled={drafts.isFetching} onClick={() => drafts.fetchNextPage()}>
+        <Button className="btn m-3" disabled={drafts.isFetching} onClick={() => drafts.fetchNextPage()}>
           نمایش بیشتر
-        </button>
+        </Button>
       )}
     </section>
   );
 }
 
 export default function Studio({ data, edit, save, pending, refresh }) {
+  const confirm = useConfirm();
   const [view, change] = useState('campaigns');
   const [post, choose] = useState(-1);
   const [result, set] = useState(null);
@@ -244,17 +255,17 @@ export default function Studio({ data, edit, save, pending, refresh }) {
           </p>
         </div>
         <div className="bar">
-          <button
+          <Button
             className="btn"
             id="run"
             disabled={!active.length || run.isPending || data.busy}
-            onClick={() => {
-              if (!live || confirm('اجرای واقعی برای تمام پست‌های فعال آغاز شود؟')) run.mutate();
+            onClick={async () => {
+              if (!live || (await confirm('اجرای واقعی برای تمام پست‌های فعال آغاز شود؟'))) run.mutate();
             }}
           >
             <Play size={16} />
             {live ? 'اجرای واقعی' : 'بررسی کامنت‌ها'}
-          </button>
+          </Button>
           <Primary id="add" onClick={() => edit()}>
             <Plus size={18} />
             کمپین جدید
@@ -304,9 +315,9 @@ export default function Studio({ data, edit, save, pending, refresh }) {
                       {label(data, i)}
                     </a>
                     <div className="flex gap-2 flex-wrap mt-2">
-                      <span className={'pill ' + (auto ? 'warn' : '')}>
+                      <Badge className={'pill ' + (auto ? 'warn' : '')}>
                         {auto ? 'ارسال خودکار' : 'فقط پیش‌نویس'}
-                      </span>
+                      </Badge>
                       <span>{[p.keyword].flat().filter(Boolean).join('، ') || 'همه کامنت‌ها'}</span>
                       {!!p.rules?.length && <small>{number(p.rules.length)} شرط</small>}
                     </div>
@@ -318,7 +329,7 @@ export default function Studio({ data, edit, save, pending, refresh }) {
                   {auto ? (
                     <small>{number(data.queued[i])} در صف</small>
                   ) : (
-                    <button
+                    <Button
                       className="btn"
                       onClick={() => {
                         choose(i);
@@ -326,9 +337,9 @@ export default function Studio({ data, edit, save, pending, refresh }) {
                       }}
                     >
                       {number(data.queued[i])} پیش‌نویس
-                    </button>
+                    </Button>
                   )}
-                  <button
+                  <Button
                     disabled={pending}
                     className={'pill ' + (!active ? 'off' : '')}
                     title={active ? 'توقف کمپین' : 'فعال کردن کمپین'}
@@ -337,10 +348,10 @@ export default function Studio({ data, edit, save, pending, refresh }) {
                     }
                   >
                     {active ? 'فعال' : 'متوقف'}
-                  </button>
-                  <button className="btn" onClick={() => edit(i)}>
+                  </Button>
+                  <Button className="btn" onClick={() => edit(i)}>
                     ویرایش
-                  </button>
+                  </Button>
                 </div>
               );
             })}
@@ -353,7 +364,7 @@ export default function Studio({ data, edit, save, pending, refresh }) {
                 </div>
                 <div className="space-y-3 p-5 bg-slate-50 rounded-2xl">
                   <p>لینک رو می‌فرستی؟</p>
-                  <span className="pill">اگر شامل «لینک» بود</span>
+                  <Badge className="pill">اگر شامل «لینک» بود</Badge>
                   <div className="msg">سلام سارا جان 👋</div>
                 </div>
               </div>

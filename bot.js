@@ -123,22 +123,50 @@ async function loadAllComments(page) {
   }
 }
 
-async function extractComments(page) {
-  return page.$$eval(SEL.comment, (els, s) => els.map((el) => {
-    const a = el.querySelector('a[href*="/in/"]');
-    const href = a ? a.href : '';
-    const m = href.match(/\/in\/([^/?#]+)/);
-    const nameEl = el.querySelector(s.commentName) || el.querySelector('a[href*="/in/"] p');
-    const textEl = el.querySelector(s.commentText);
-    const rawName = (nameEl ? nameEl.innerText : (a ? a.innerText : '')) || '';
-    const name = rawName.split('\n').map((x) => x.trim()).filter(Boolean)[0] || '';
-    return {
-      id: el.getAttribute('data-id') || el.getAttribute('componentkey') || '',
-      slug: m ? decodeURIComponent(m[1]) : null,
-      name: name.replace(/\s*[•·].*$/, '').trim(),
-      text: (textEl ? textEl.innerText : '').trim(),
-    };
-  }), { commentName: SEL.commentName, commentText: SEL.commentText });
+async function extractComments(page, threaded = false) {
+  return page.$$eval(SEL.comment, (els, s) => {
+    const idOf = el => el?.getAttribute('data-id') || el?.getAttribute('componentkey') || '';
+    const branches = new Map();
+    function parentOf(el, avatar) {
+      const explicit = el.getAttribute('data-parent-id') || el.getAttribute('data-parent-comment-id');
+      if (explicit) return explicit;
+      const enclosing = el.parentElement?.closest(s.comment);
+      if (enclosing) return idOf(enclosing) || null;
+
+      // LinkedIn also renders a flat thread with an indented profile link on each reply.
+      const list = el.closest('[componentkey*="pagedCommentsContainer"],[data-testid*="commentList"],.comments-comments-list') || el.parentElement;
+      if (!branches.has(list)) branches.set(list, []);
+      const stack = branches.get(list);
+      let level = Number(el.getAttribute('aria-level')) || 1;
+      if (!el.hasAttribute('aria-level') && el.hasAttribute('componentkey') && avatar) {
+        const box = el.getBoundingClientRect();
+        const link = avatar.getBoundingClientRect();
+        const inset = getComputedStyle(el).direction === 'rtl' ? box.right - link.right : link.left - box.left;
+        // The current layout uses a 12px gutter and 40px per visible reply level.
+        level = 1 + Math.max(0, Math.round((inset - 12) / 40));
+      }
+      while (stack.length && stack.at(-1).level >= level) stack.pop();
+      const parent = stack.at(-1)?.id || null;
+      stack.push({ level, id: idOf(el) });
+      return parent;
+    }
+    return els.map((el) => {
+      const a = el.querySelector('a[href*="/in/"]');
+      const href = a ? a.href : '';
+      const m = href.match(/\/in\/([^/?#]+)/);
+      const nameEl = el.querySelector(s.commentName) || el.querySelector('a[href*="/in/"] p');
+      const textEl = el.querySelector(s.commentText);
+      const rawName = (nameEl ? nameEl.innerText : (a ? a.innerText : '')) || '';
+      const name = rawName.split('\n').map((x) => x.trim()).filter(Boolean)[0] || '';
+      return {
+        id: idOf(el),
+        ...(s.threaded ? { parentId: parentOf(el, a) } : {}),
+        slug: m ? decodeURIComponent(m[1]) : null,
+        name: name.replace(/\s*[•·].*$/, '').trim(),
+        text: (textEl ? textEl.innerText : '').trim(),
+      };
+    });
+  }, { threaded, comment: SEL.comment, commentName: SEL.commentName, commentText: SEL.commentText });
 }
 
 async function replyToComment(page, c, text) {

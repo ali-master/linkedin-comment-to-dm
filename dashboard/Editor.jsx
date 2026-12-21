@@ -1,7 +1,22 @@
+import { HaloSegmented } from './ui/halo-segmented';
+import { HaloDropzone } from './ui/halo-dropzone';
 import * as Rules from '../rules.js';
 import { useState, useRef } from 'react';
-import { Paperclip, Plus, ChevronUp, ChevronDown, Trash2 } from 'lucide-react';
-import { number, Modal, Primary, Input, Area, reactions, upload } from './shared';
+import { Plus, ChevronUp, ChevronDown, Trash2 } from 'lucide-react';
+import {
+  useConfirm,
+  Button,
+  Select,
+  Badge,
+  Switch,
+  number,
+  Modal,
+  Primary,
+  Input,
+  Area,
+  reactions,
+  upload,
+} from './shared';
 
 const keysOf = (value) =>
   value
@@ -67,17 +82,19 @@ function normalize(a) {
 function Match({ id, action, update, gate }) {
   return (
     <div className="grid gap-2">
-      <select
-        aria-label={gate ? 'فیلتر ورودی' : 'نوع شرط'}
+      <Select
+        full
+        label={gate ? 'فیلتر ورودی' : 'نوع شرط'}
         id={id}
         value={action.match}
-        onChange={(e) => update({ match: e.target.value })}
-      >
-        {gate && <option value="all">همه کامنت‌ها</option>}
-        <option value="contains">شامل بخشی از متن</option>
-        <option value="word">شامل کلمه کامل</option>
-        <option value="exact">کل کامنت برابر با</option>
-      </select>
+        onChange={(match) => update({ match })}
+        options={[
+          ...(gate ? [['all', 'همه کامنت‌ها']] : []),
+          ['contains', 'شامل بخشی از متن'],
+          ['word', 'شامل کلمه کامل'],
+          ['exact', 'کل کامنت برابر با'],
+        ]}
+      />
       {action.match !== 'all' && (
         <Input
           id={gate ? 'keywords' : 'terms'}
@@ -136,9 +153,7 @@ export default function Editor({ data, index, example, source, save, close, pend
     patch({ dm: input.value });
     input.focus();
   }
-  async function attach(e) {
-    const file = e.target.files[0];
-    e.target.value = '';
+  async function attach([file]) {
     if (!file || uploading) return;
     if (!file.size || file.size > 50 * 1024 * 1024)
       return warn('حجم پیوست باید بین یک بایت و ۵۰ مگابایت باشد.');
@@ -152,7 +167,8 @@ export default function Editor({ data, index, example, source, save, close, pend
       busy(false);
     }
   }
-  function submit(e) {
+  const confirm = useConfirm();
+  async function submit(e) {
     e.preventDefault();
     if (uploading || pending) return;
     if (model.match !== 'all' && !post.keyword.length) return warn('یک کلمه ورودی وارد کنید.');
@@ -175,15 +191,15 @@ export default function Editor({ data, index, example, source, save, close, pend
     if (
       model.mode === 'auto' &&
       data.posts[index]?.mode !== 'auto' &&
-      !confirm(
+      !(await confirm(
         'در صورت باز بودن قفل ارسال، این پست برای کامنت‌های قبلی و جدید پیام و احتمالاً دعوت می‌فرستد. ادامه می‌دهید؟',
-      )
+      ))
     )
       return;
     if (
       index >= 0 &&
       data.queued[index] &&
-      !confirm('ذخیره تغییرات ممکن است صف و پیش‌نویس‌های قبلی این کمپین را بازنشانی کند. ذخیره شود؟')
+      !(await confirm('ذخیره تغییرات ممکن است صف و پیش‌نویس‌های قبلی این کمپین را بازنشانی کند. ذخیره شود؟'))
     )
       return;
     const posts = data.posts.slice();
@@ -200,23 +216,14 @@ export default function Editor({ data, index, example, source, save, close, pend
     <Modal wide id="editor" title={index < 0 ? 'کمپین جدید' : 'ویرایش کمپین'} close={pending ? null : close}>
       <form id="postForm" onSubmit={submit} className="space-y-5">
         <div className="bar bg-slate-50 p-3 rounded-xl">
-          <div className="flex gap-4">
-            {[
-              ['draft', 'فقط پیش‌نویس'],
-              ['auto', 'ارسال خودکار'],
-            ].map(([key, title]) => (
-              <label key={key} className="check">
-                <input
-                  type="radio"
-                  name="delivery"
-                  id={key}
-                  checked={key === 'auto' ? model.mode === 'auto' : model.mode !== 'auto'}
-                  onChange={() => update({ mode: key })}
-                />
-                {title}
-              </label>
-            ))}
-          </div>
+          <HaloSegmented
+            items={[
+              { id: 'draft', value: 'draft', label: 'فقط پیش‌نویس' },
+              { id: 'auto', value: 'auto', label: 'ارسال خودکار' },
+            ]}
+            value={model.mode === 'auto' ? 'auto' : 'draft'}
+            onValueChange={(mode) => update({ mode })}
+          />
           <p>
             {model.mode !== 'auto'
               ? 'بدون ارسال، دعوت یا واکنش. پیام در صندوق پیش‌نویس می‌ماند.'
@@ -251,7 +258,7 @@ export default function Editor({ data, index, example, source, save, close, pend
             <h2>ترتیب شرط‌ها</h2>
             <div className="flex lg:flex-col gap-2 overflow-auto" id="branches">
               {[...rules.keys(), -1].map((i) => (
-                <button
+                <Button
                   type="button"
                   className="branch"
                   key={i}
@@ -264,10 +271,10 @@ export default function Editor({ data, index, example, source, save, close, pend
                   <span className="truncate max-w-32">
                     {i < 0 ? branchName(i) : rules[i].keyword || 'شرط تازه'}
                   </span>
-                </button>
+                </Button>
               ))}
             </div>
-            <button
+            <Button
               type="button"
               className="btn text-primary"
               id="addRule"
@@ -279,14 +286,14 @@ export default function Editor({ data, index, example, source, save, close, pend
             >
               <Plus size={16} />
               افزودن شرط
-            </button>
+            </Button>
           </fieldset>
           <div className="space-y-3">
             <div className="bar">
               <h2>{branchName(selected)}</h2>
               {!last && (
                 <fieldset className="flex gap-1" disabled={uploading}>
-                  <button
+                  <Button
                     type="button"
                     className="icon"
                     aria-label="انتقال به بالا"
@@ -294,8 +301,8 @@ export default function Editor({ data, index, example, source, save, close, pend
                     onClick={() => changeRule(-1)}
                   >
                     <ChevronUp size={16} />
-                  </button>
-                  <button
+                  </Button>
+                  <Button
                     type="button"
                     className="icon"
                     aria-label="انتقال به پایین"
@@ -303,17 +310,17 @@ export default function Editor({ data, index, example, source, save, close, pend
                     onClick={() => changeRule(1)}
                   >
                     <ChevronDown size={16} />
-                  </button>
-                  <button
+                  </Button>
+                  <Button
                     type="button"
                     className="icon text-rose-600"
                     aria-label="حذف شرط"
-                    onClick={() => {
-                      if (confirm('این شرط و پاسخ آن حذف شود؟')) changeRule(0);
+                    onClick={async () => {
+                      if (await confirm('این شرط و پاسخ آن حذف شود؟')) changeRule(0);
                     }}
                   >
                     <Trash2 size={16} />
-                  </button>
+                  </Button>
                 </fieldset>
               )}
             </div>
@@ -337,37 +344,37 @@ export default function Editor({ data, index, example, source, save, close, pend
                 comment: 'کامنت',
                 resourceUrl: 'لینک',
               }).map(([v, t]) => (
-                <button
+                <Button
                   type="button"
                   key={v}
                   className="btn text-xs py-1"
                   onClick={() => insert('{' + v + '}')}
                 >
                   ＋ {t}
-                </button>
+                </Button>
               ))}
             </div>
             <label>
               لینک منبع
               <Input id="resource" type="url" dir="ltr" placeholder="https://…" {...field('resourceUrl')} />
             </label>
-            <div className="bar border border-dashed p-3 rounded-xl bg-slate-50">
-              <label className="check focus-within:ring-2 wrap-anywhere">
-                <Paperclip size={16} />
-                <input
-                  type="file"
-                  id="file"
-                  className="sr-only"
-                  disabled={uploading}
-                  onChange={attach}
-                  accept="image/png,image/jpeg,image/gif,image/webp,video/mp4,video/quicktime,application/pdf"
-                />
-                {uploading
-                  ? 'در حال بارگذاری…'
-                  : action.attachment?.name || 'عکس، ویدیو یا PDF تا ۵۰ مگابایت'}
-              </label>
+            <div className="space-y-2">
+              <HaloDropzone
+                key={selected}
+                id="file"
+                className="overflow-clip rounded-2xl"
+                disabled={uploading}
+                accept="image/png,image/jpeg,image/gif,image/webp,video/mp4,video/quicktime,application/pdf"
+                onFiles={attach}
+                emptyLabel={uploading ? 'در حال بارگذاری…' : 'انتخاب فایل یا کشیدن به اینجا'}
+                successLabel="فایل انتخاب شد"
+                formatHint="عکس، ویدیو یا PDF تا ۵۰ مگابایت"
+                showSuccessThumbnails={false}
+                successResetMs={900}
+              />
+              {action.attachment && <p className="wrap-anywhere">{action.attachment.name}</p>}
               {action.attachment && (
-                <button
+                <Button
                   type="button"
                   id="clearFile"
                   className="text-rose-600"
@@ -375,7 +382,7 @@ export default function Editor({ data, index, example, source, save, close, pend
                   onClick={() => patch({ attachment: null })}
                 >
                   حذف
-                </button>
+                </Button>
               )}
             </div>
             <label>
@@ -384,7 +391,7 @@ export default function Editor({ data, index, example, source, save, close, pend
             </label>
             <div id="reactions" className="flex gap-1 flex-wrap">
               {Object.entries(reactions).map(([id, [icon, label]]) => (
-                <button
+                <Button
                   type="button"
                   className="icon"
                   key={id}
@@ -395,7 +402,7 @@ export default function Editor({ data, index, example, source, save, close, pend
                   onClick={() => patch({ reaction: id })}
                 >
                   {icon}
-                </button>
+                </Button>
               ))}
             </div>
           </div>
@@ -409,13 +416,13 @@ export default function Editor({ data, index, example, source, save, close, pend
               یک کامنت امتحان کن
               <Input id="sample" dir="auto" value={sample} onChange={(e) => sampleText(e.target.value)} />
             </label>
-            <div className="pill">
+            <Badge>
               {incomplete
                 ? 'عبارت شرط را کامل کنید'
                 : output
                   ? '✓ ' + branchName(output.branch)
                   : 'کامنت از فیلتر عبور نکرد'}
-            </div>
+            </Badge>
             {output && !incomplete && (
               <div className="space-y-3">
                 <div className="p-3 bg-white rounded-xl wrap-anywhere">
@@ -440,26 +447,25 @@ export default function Editor({ data, index, example, source, save, close, pend
         )}
         <div className="bar">
           <label className="check">
-            <input
-              type="checkbox"
+            <Switch
               id="active"
               checked={model.active !== false}
-              onChange={(e) => update({ active: e.target.checked })}
+              onCheckedChange={(active) => update({ active })}
             />
             کمپین فعال
           </label>
           {index >= 0 && (
-            <button
+            <Button
               type="button"
               className="text-rose-600"
               disabled={pending || uploading}
-              onClick={() => {
-                if (confirm('کمپین و پیش‌نویس‌های آن حذف شوند؟ تاریخچه ارسال باقی می‌ماند.'))
+              onClick={async () => {
+                if (await confirm('کمپین و پیش‌نویس‌های آن حذف شوند؟ تاریخچه ارسال باقی می‌ماند.'))
                   save({ posts: data.posts.filter((_, i) => i !== index) });
               }}
             >
               حذف کمپین
-            </button>
+            </Button>
           )}
           <Primary id="savePost" type="submit" disabled={pending || uploading}>
             ذخیره کمپین

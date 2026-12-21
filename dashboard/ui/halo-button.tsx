@@ -201,10 +201,24 @@ export interface HaloButtonProps
    * Ignored for non-string children.
    */
   staggerLabel?: boolean
+  compact?: boolean
   className?: string
 }
 
-export function HaloButton({
+export function HaloButton({ compact, ...props }: HaloButtonProps) {
+  if (!compact) return <AnimatedHaloButton {...props} />
+  const { staggerLabel, className, disabled, isLoading, ...button } = props
+  return (
+    <ButtonPrimitive
+      {...button}
+      data-slot="halo-compact-button"
+      className={cn("transition-colors focus-visible:ring-2 focus-visible:ring-ring/40", className)}
+      disabled={disabled || isLoading}
+    />
+  )
+}
+
+function AnimatedHaloButton({
   children,
   className,
   translucent = true,

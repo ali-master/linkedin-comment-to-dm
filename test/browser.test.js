@@ -2,7 +2,7 @@ import './fixture.js';
 import { test, expect } from 'bun:test';
 import { chromium } from 'playwright';
 import { configPath, writeJson, loadConfig, loadState } from '../storage.js';
-import { runOnce, getRelation, prepareDraft, SEL } from '../bot.js';
+import { extractComments, runOnce, getRelation, prepareDraft, SEL } from '../bot.js';
 import * as actions from '../actions.js';
 import * as queue from '../queue.js';
 import { syncActivity, report } from '../activity.js';
@@ -35,6 +35,15 @@ test.skipIf(!Bun.env.BROWSER_TEST)('offline dashboard and delivery across campai
     expect((await fetch(base + '/api/comments?post=7473339094333464576')).status).toBe(401);
     browser = await chromium.launch({ executablePath: Bun.env.TEST_CHROME || undefined });
     const ui = await browser.newPage();
+    const selectOption = async (id, value) => {
+      const field = ui.locator('#' + id);
+      await field.click();
+      const items = ui.locator('[data-slot=halo-select-item]:visible');
+      const option = typeof value === 'number' ? items.nth(value) :
+        ui.locator('[data-slot=halo-select-item][data-value="' + value + '"]:visible');
+      await option.click();
+      await field.waitFor({ state: 'visible' });
+    };
     ui.setDefaultTimeout(5000);
     const errors = [];
     ui.on('pageerror', error => errors.push(error.message));
@@ -46,6 +55,9 @@ test.skipIf(!Bun.env.BROWSER_TEST)('offline dashboard and delivery across campai
       if (Bun.env.SHOTS) await ui.screenshot({ path: Bun.env.SHOTS + '/' + name + '.png', fullPage: true });
     };
     await screenshot('home');
+    expect(await ui.locator('select').count()).toBe(0);
+    await ui.click('#theme');
+    expect(await ui.locator('html').getAttribute('class')).toContain('dark');
     await ui.click('.welcome button');
     await ui.setViewportSize({ width: 1440, height: 1000 });
     await ui.waitForSelector('#preview');
@@ -64,8 +76,8 @@ test.skipIf(!Bun.env.BROWSER_TEST)('offline dashboard and delivery across campai
       await ui.click('#add');
       await ui.fill('#name', title);
       await ui.fill('#url', 'https://www.linkedin.com/posts/test-' + id);
-      expect(await ui.isChecked('#draft')).toBe(true);
-      await ui.selectOption('#match', 'word');
+      expect(await ui.locator('#draft').getAttribute('aria-pressed')).toBe('true');
+      await selectOption('match', 'word');
       await ui.fill('#keywords', keyword);
       await ui.fill('#sample', keyword.split('،')[0]);
       if (id === 1) {
@@ -92,9 +104,9 @@ test.skipIf(!Bun.env.BROWSER_TEST)('offline dashboard and delivery across campai
     await ui.click('#list .off');
     await ui.waitForSelector('#list .off', { state: 'hidden' });
     await ui.click('#settings');
-    await ui.check('#autoRun');
-    await ui.selectOption('#poll', '60');
-    await ui.selectOption('#gap', '30');
+    await ui.click('[data-control=autoRun]');
+    await selectOption('poll', '60');
+    await selectOption('gap', '30');
     await ui.click('#prefsForm button[type=submit]');
     await ui.waitForSelector('#preferences', { state: 'hidden' });
     expect((await loadConfig()).autoRun).toBe(true);
@@ -185,9 +197,9 @@ test.skipIf(!Bun.env.BROWSER_TEST)('offline dashboard and delivery across campai
     await ui.click('#log');
     expect(await ui.locator('#history .msg').count()).toBe(2);
     expect(await ui.innerText('#trendTotal')).toBe('۲');
-    await ui.selectOption('#range','7');
+    await selectOption('range','7');
     await ui.waitForSelector('[data-slot=analytics-line-chart-svg]');
-    await ui.selectOption('#filter', { index: 1 });
+    await selectOption('filter', 1);
     expect(await ui.innerText('#trendTotal')).toBe('۱');
     expect(await ui.locator('#history .msg').innerText()).toBe(messages[0]);
     await ui.setViewportSize({ width: 375, height: 812 });
@@ -195,6 +207,17 @@ test.skipIf(!Bun.env.BROWSER_TEST)('offline dashboard and delivery across campai
     await screenshot('mobile');
 
     const account = await browser.newContext({ serviceWorkers: 'block' });
+    const flat = await account.newPage();
+    const prefix = 'CommentComponentReference_urn:li:comment:';
+    for (const dir of ['ltr', 'rtl']) {
+      const rows = [12, 52, 92, 52, 12].map((padding, i) =>
+        `<div componentkey="${prefix}${i}" style="padding-inline-start:${padding}px"><a href="/in/test/">Name</a></div>`);
+      await flat.setContent(`<main dir="${dir}" componentkey="pagedCommentsContainer">${rows.join('')}</main>`);
+      expect((await extractComments(flat, true)).map(c => c.parentId)).toEqual([
+        null, prefix + '0', prefix + '1', prefix + '0', null,
+      ]);
+    }
+    await flat.close();
     const postId = '7473339094333464576';
     const address = '/analytics/post-summary/urn:li:activity:' + postId + '/';
     await account.route('**/*', route => {
@@ -205,7 +228,7 @@ test.skipIf(!Bun.env.BROWSER_TEST)('offline dashboard and delivery across campai
           '<button><svg id="comment-feed-compact"></svg>2</button><button><svg id="praise-consumption-feed-compact"></svg>18</button>' +
           '<button><svg id="repost-feed-compact"></svg>3</button><p>1,234 impressions</p><a href="' + address + '">Analytics</a></div></main>'
         : card + '<button onclick="this.nextElementSibling.firstChild.className=&quot;comments-comment-item&quot;;this.remove()">See previous replies</button>' +
-          '<section><article class="waiting" data-id="b"><a href="/in/me/"><p>Me</p></a>' +
+          '<section><article class="waiting" data-id="b" data-parent-id="a"><a href="/in/me/"><p>Me</p></a>' +
           '<p class="update-components-text">Thanks</p></article></section>';
       return route.fulfill({ contentType: 'text/html', body: html });
     });
@@ -224,16 +247,23 @@ test.skipIf(!Bun.env.BROWSER_TEST)('offline dashboard and delivery across campai
     expect(await ui.innerText('#views')).toBe('۱٬۲۳۴');
     expect(await ui.innerText('#interactions')).toBe('۲۳');
     expect(await ui.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
-    await ui.selectOption('#metric', 'loaded');
+    await selectOption('metric', 'loaded');
     expect(await ui.locator('#postChart button').getAttribute('aria-label')).toMatch(/کامنت و پاسخ ۲/);
     await ui.click('.openComments');
     await ui.waitForSelector('.commentLine');
     expect(await ui.locator('.commentLine').count()).toBe(2);
-    await ui.check('#excludeMe');
+    expect(await ui.locator('.replies .commentLine').count()).toBe(1);
+    await ui.click('.threadToggle');
+    expect(await ui.locator('.commentLine').count()).toBe(1);
+    await ui.click('.threadToggle');
+    await ui.fill('#commentSearch', 'Thanks');
+    expect(await ui.locator('.contextOnly').count()).toBe(1);
+    await ui.fill('#commentSearch', '');
+    await ui.click('[data-control=excludeMe]');
     expect(await ui.locator('.commentLine').count()).toBe(1);
     await ui.click('#usePost');
     expect((await ui.inputValue('#url')).includes(postId)).toBeTruthy();
-    expect(await ui.isChecked('#draft')).toBeTruthy();
+    expect(await ui.locator('#draft').getAttribute('aria-pressed')).toBe('true');
     expect((await loadConfig()).posts.length).toBe(2);
     await ui.click('#editor .close');
     await ui.fill('#postSearch', 'no matching post');
@@ -252,10 +282,10 @@ test.skipIf(!Bun.env.BROWSER_TEST)('offline dashboard and delivery across campai
     await ui.route('**/api/activity', route => route.fulfill({
       json: { ...report('me'), posts: report('me').posts.map(p => ({ ...p, synced: 1 })), sync: {} },
     }));
-    await ui.uncheck('#autoSync');
+    await ui.click('[data-control=autoSync]');
     await Promise.all([ui.waitForResponse('**/api/activity'), ui.click('#refresh')]);
     expect(scans).toEqual([]);
-    await Promise.all([ui.waitForResponse('**/api/activity/sync'), ui.check('#autoSync')]);
+    await Promise.all([ui.waitForResponse('**/api/activity/sync'), ui.click('[data-control=autoSync]')]);
     await Promise.all([ui.waitForResponse('**/api/activity/sync'), ui.click('#older')]);
     expect(scans).toEqual([false, true]);
     expect(errors).toEqual([]);
