@@ -8,7 +8,7 @@ This MIT fork builds on [Julien Bonnet's project](https://github.com/julien-bonn
 
 ## Start locally
 
-Use a supported Node.js LTS release and run these commands from the repository root.
+Use Node.js 22.13 or newer with built-in SQLite and run these commands from the repository root.
 
 ```bash
 npm ci
@@ -22,9 +22,57 @@ Open [the dashboard](http://127.0.0.1:3789). You can create and edit campaigns w
 2. Enter the complete DM. Use `{firstName}` and optionally `{resourceUrl}`. The per-post message takes priority for both existing and new connections. The preview uses a sample first name.
 3. Set your profile slug in run settings. Automatic checks, public replies and accepting incoming requests are off by default. Dry run is on. The scheduler uses server time and starts after the first configured interval. Changes apply to the next run. Do not start a second worker on the same profile.
 4. Before a browser run, stop the server, run `npm run login`, sign in manually in the dedicated window and press Enter in the terminal. Restart `npm run server`. On macOS the launcher can use an installed Chrome Canary when stable Chrome and bundled Chromium are unavailable.
-5. Review the dry-run report. Disabling dry run permits live DMs **and outgoing invitations**. People outside the network only receive their DM after connecting. Previously contacted people are skipped for the same post even if the campaign is deleted and added again.
+5. Review the dry-run report. Disabling the global lock for an auto campaign permits live DMs **and outgoing invitations**. People outside the network only receive their DM after connecting. Previously contacted people are skipped for the same post even if the campaign is deleted and added again.
 
 The history tab filters by post. The displayed DM is the text recorded at send time. Legacy CSV entries may lack message bodies. Counts reflect actions taken by the browser, not delivery receipts. The server rejects edits during runs and stale saves from other tabs.
+
+## Campaign studio
+
+Open the two-rule example on the empty dashboard to try the decision builder without connecting to LinkedIn. The input filter decides which comments to consider. With all comments selected, every comment can reach a branch. Add and reorder conditions, then type a sample comment in the simulator. The first matching condition wins. The final card is the fallback. Each card owns its text, resource link, attachment, public reply and reaction.
+
+| Mode | When the worker runs |
+| --- | --- |
+| Draft Only, the default for new and existing posts without a mode | Save local previews in the Drafts tab. No profile visits, invitations, replies, reactions or sends during collection. |
+| Auto with the global send lock enabled | Inspect eligible profiles and report possible actions without sending. |
+| Auto with the global send lock disabled | Real messages, invitations and configured public actions are possible during active hours. Existing comments can match. |
+
+The default is to keep the global send lock on. The explicit CLI dry run skips local draft creation as well. A request to `POST /run` cannot switch the lock off. An API override can use auto mode only for an identical, active, previously configured auto campaign.
+
+On a desktop with a visible browser, use the button in the draft inbox to insert a specific draft into a verified connection's chat. This action opens the profile and can upload the attachment to LinkedIn. It does not submit the message, accept invitations, react or reply. It refuses to overwrite an existing message. Review the chat before sending manually. In headless mode, copy the text from the inbox. The dashboard cannot track manual sends as delivery receipts.
+
+### Example campaign
+
+```json
+{
+  "title": "Project launch",
+  "url": "https://www.linkedin.com/posts/your-post",
+  "mode": "draft",
+  "active": true,
+  "keyword": [],
+  "rules": [
+    {
+      "match": "word",
+      "keyword": ["guide", "manual"],
+      "dm": "Hi {firstName}, here is the guide you requested. {resourceUrl}",
+      "resourceUrl": "https://example.org/guide",
+      "reply": "I sent you the guide, {firstName}.",
+      "reaction": "like"
+    },
+    {
+      "match": "contains",
+      "keyword": ["video"],
+      "dm": "Hi {firstName}, which part would you like to see in the demo?"
+    }
+  ],
+  "dm": "Hi {firstName}, thanks for your feedback."
+}
+```
+
+- Templates support `{firstName}`, `{fullName}`, `{keyword}`, `{comment}` and `{resourceUrl}`. The worker renders text without executing code. The optional entry filter runs before the ordered rules.
+- Each branch can attach one PNG, JPEG, GIF, WebP, MP4, MOV or PDF up to 50 MiB, alongside message text and links. The dashboard streams the file to private local storage and verifies its type. LinkedIn can impose different restrictions. If the upload control or attachment preview cannot be verified, the worker stops that message.
+- In live auto mode, the branch reaction and reply target the matched comment after the DM. Supported reaction choices are like, celebrate, support, love, insightful and funny. Missing or ambiguous targets fail closed. Explicit branch replies take precedence over the optional global reply templates. Keep global replies off to leave other branches silent.
+- Scans create at most one job per post and commenter. The queue retains the first eligible comment. Editing a campaign's rules, URL, content or mode invalidates its old jobs. Removing a campaign deletes its queued jobs. Delivery history is kept. Uploaded files remain private on disk until removed manually.
+- The scheduler polls after each run. Its optional fixed interval starts at 30 seconds. The dashboard also controls the delay between profile visits on the same post. Read all posts before processing conversations, batch database writes and page through 50 drafts at a time. Delivery is serial and subject to browser latency, active hours, the per-post visit budget and daily quotas. The worker does not receive real-time webhooks.
 
 ## Docker Compose
 
@@ -66,22 +114,26 @@ The browser test uses a temporary data directory, simulated posts and profiles, 
 
 Each active campaign loads comments, checks its own keywords and skips the author's slug and repeat commenters. Existing connections can receive the DM directly. If accepting incoming invitations is enabled, the worker can accept a request before sending. For outgoing requests it revisits matching profiles after the configured delay. By default it checks pending invitations at most once per hour for 21 days.
 
-When enabled, public replies use the global reply templates. Questions and longer comments can be left for manual responses. The private DM still goes out.
+When enabled, generic public replies use the global reply templates. Questions and longer comments can be left for manual responses. The private DM still goes out.
 
 ## Configuration in `config.json`
 
 | Key | Purpose |
 |---|---|
+| `posts[].mode` | `draft` by default, or explicit `auto` |
+| `posts[].rules` | Up to 30 ordered conditions. The post itself provides the fallback action. |
+| `pollSeconds` | Fixed polling delay in seconds. Zero uses the configured interval range. |
+| `gapSeconds` | Profile visit spacing. Zero uses the configured delay range. |
 | `posts[].title` | Internal campaign label |
 | `posts[].dm` | Message template for this post. Omit to use the global templates. |
 | `autoRun` | Run periodically while the dashboard server is running |
 | `posts[].url` | Post URL (`···` then "Copy link to post") |
-| `posts[].keyword` | Keyword, or list of keywords (`["GUIDE", "interested"]`). `""` = every comment triggers a send |
+| `posts[].keyword` | Keyword, or list of keywords (`["GUIDE", "interested"]`). `""` = every comment enters the rules |
 | `posts[].match` | `contains` (default: keyword anywhere), `word` (whole word), `exact` (the comment is just the keyword) |
 | `posts[].resourceUrl` | Link sent by DM |
 | `posts[].active` | `false` to stop tracking a post |
 | `mySlug` | Your `linkedin.com/in/xxx` handle, so your own replies are ignored |
-| `dryRun` | `true` = simulation, nothing is sent or remembered |
+| `dryRun` | `true` = the global send lock is on. Local campaigns can still prepare drafts |
 | `replyToComments` | Reply under comments |
 | `acceptIncomingInvites` | Accept invitations from commenters |
 | `humanReply` | Comments that deserve a real answer: `onQuestion` (contains "?"), `minWords` (long comment). The DM still goes out, but no automatic public reply (`needs_human_reply` in the report) |
@@ -99,7 +151,7 @@ When enabled, public replies use the global reply templates. Questions and longe
 
 ```bash
 npm run dry     # simulation: visits profiles, shows what would happen
-npm start       # one real run (after "dryRun": false)
+npm start       # run saved campaigns using the mode and global lock
 npm run watch   # loops every 12-20 min (Ctrl+C to stop)
 ```
 
@@ -149,7 +201,7 @@ $env:HOST="0.0.0.0"; $env:BOT_TOKEN="a-long-secret"; npm run server
 A Linux VPS with 2 vCPU / 4 GB RAM is enough (a few euros a month). On Ubuntu:
 
 ```bash
-# Node.js 20+ installed, then in the bot folder:
+# Node.js 22.13+ installed, then in the bot folder:
 npm install
 npx playwright install --with-deps chromium
 sudo apt install -y xvfb          # virtual screen for Chrome
@@ -162,20 +214,23 @@ sudo apt install -y xvfb          # virtual screen for Chrome
 
 ## Generated files
 
+- `campaigns.sqlite` and its sidecars store queued jobs and draft text. Keep them private.
+- `media/` contains uploaded files.
+
 - `state.json`: memory (who got what, who was invited). It includes DM text and prevents repeat sends.
 - `leads.csv`: history (date, name, profile, status, comment).
-- `.browser-profile/`: your LinkedIn session. **Never share it.** (All three are in `.gitignore`.)
+- `.browser-profile/`: your LinkedIn session. **Never share it.**
 
 ## Built-in safeguards
 
 - One DM per person and per post, even if they comment several times
 - Checks visible conversation history for the same message or a legacy resource link
-- Random pauses, human-paced typing, daily quotas, active hours
+- Serial delivery, configurable spacing, daily quotas and active hours
 - Stops immediately if LinkedIn asks to log in again or shows a checkpoint
 
 ## When something breaks
 
-LinkedIn changes its interface regularly. All selectors are grouped in the `SEL` object at the top of `bot.js`: when a step fails (the log shows `⚠️`), it is usually a selector to update. Works with LinkedIn in French or English.
+LinkedIn changes its interface regularly. Inspect the `SEL` object in `bot.js` and the scoped locators in `actions.js`: when a step fails (the log shows `⚠️`), it is usually a selector to update. Works with LinkedIn in French or English.
 
 ## Risks
 

@@ -20,7 +20,9 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { launch } = require('./browser');
-const { runOnce } = require('./bot');
+const queue = require('./queue');
+const { upload } = require('./media');
+const { runOnce, prepareDraft } = require('./bot');
 const { createHash } = require('node:crypto');
 const { configPath, leadsPath: LEADS_PATH, loadConfig, loadState, writeJson } = require('./storage');
 const { validPosts, postKeyOf } = require('./campaigns');
@@ -75,6 +77,7 @@ function parseCsv(text) {
 
 const assets = new Map([
   ['/', ['public/index.html', 'text/html; charset=utf-8']],
+  ['/rules.js', ['public/rules.js', 'text/javascript; charset=utf-8']],
   ['/app.js', ['public/app.js', 'text/javascript; charset=utf-8']],
   ['/style.css', ['public/style.css', 'text/css']],
   ['/font.woff2', ['node_modules/@fontsource-variable/vazirmatn/files/vazirmatn-arabic-wght-normal.woff2', 'font/woff2']],
@@ -90,12 +93,12 @@ function schedule() {
   const cfg = loadConfig();
   if (busy || !cfg.autoRun || !cfg.posts.some(p => p.active !== false)) return;
   const [min, max] = cfg.watchIntervalMinutes || [12, 20];
-  const delay = Math.max(1, Math.floor(min + Math.random() * (max - min + 1))) * 60000;
+  const delay = cfg.pollSeconds ? cfg.pollSeconds * 1000 : Math.max(1, Math.floor(min + Math.random() * (max - min + 1))) * 60000;
   nextRun = new Date(Date.now() + delay).toISOString();
   timer = setTimeout(() => execute({}).catch(e => log('Scheduled run failed:', e.message)), delay);
 }
 
-async function execute(overrides) {
+async function execute(overrides, draft = null) {
   busy = true;
   clearTimeout(timer);
   nextRun = null;
@@ -105,12 +108,16 @@ async function execute(overrides) {
       context = await launch({ headless: process.env.HEADLESS === 'true' || cfg.headless === true });
       context.on('close', () => { context = null; });
     }
+    if (draft) {
+      await prepareDraft(context, draft);
+      return;
+    }
     const report = await runOnce(context, { overrides });
     lastRun = { at: new Date().toISOString(), ok: true, events: report.events.length,
       skipped: report.skipped, dryRun: report.dryRun };
     return report;
   } catch (e) {
-    lastRun = { at: new Date().toISOString(), ok: false, error: e.message.split('\n')[0] };
+    if (!draft) lastRun = { at: new Date().toISOString(), ok: false, error: e.message.split('\n')[0] };
     throw e;
   } finally {
     busy = false;
@@ -127,6 +134,11 @@ function dashboard() {
   return { revision: revision(cfg), keys: cfg.posts.map(p => postKeyOf(p.url)), posts: cfg.posts, dryRun: cfg.dryRun,
     autoRun: !!cfg.autoRun, mySlug: cfg.mySlug, replyToComments: !!cfg.replyToComments,
     acceptIncomingInvites: !!cfg.acceptIncomingInvites, activeHours: cfg.activeHours || [0, 24],
+    defaultDm: Array.isArray(cfg.messages.dm) ? cfg.messages.dm[0] : cfg.messages.dm,
+    gapSeconds: cfg.gapSeconds || 0,
+    pollSeconds: cfg.pollSeconds || 0,
+    queued: cfg.posts.map(p => queue.count(p)),
+    headless: process.env.HEADLESS === 'true' || cfg.headless === true,
     interval: cfg.watchIntervalMinutes || [12, 20], history, busy, lastRun, nextRun };
 }
 
@@ -154,6 +166,32 @@ async function handle(req, res) {
     return send(res, 200, { ok: true, count: rows.length, leads: rows });
   }
   if (req.method === 'GET' && route === '/api/dashboard') return send(res, 200, dashboard());
+  if (req.method === 'POST' && route === '/api/media') {
+    try { return send(res, 201, await upload(req)); }
+    catch (e) { return send(res, 400, { error: e.message === 'invalid_size' ? 'invalid_size' : 'invalid_media' }); }
+  }
+  if (req.method === 'GET' && route === '/api/drafts') {
+    const params = new URL(req.url, 'http://localhost').searchParams;
+    const cfg = loadConfig();
+    const post = cfg.posts[Number(params.get('post'))];
+    if (!post || post.mode === 'auto' || params.get('rev') !== revision(cfg)) return send(res, 409, { error: 'stale_config' });
+    return send(res, 200, queue.list(post, Number(params.get('before')) || undefined));
+  }
+  if (req.method === 'POST' && route === '/api/compose') {
+    const body = await readBody(req);
+    if (busy) return send(res, 409, { error: 'already_running' });
+    const cfg = loadConfig();
+    if (body?.revision !== revision(cfg) || !Number.isSafeInteger(body.id)) return send(res, 409, { error: 'stale_config' });
+    if (cfg.headless || process.env.HEADLESS === 'true') return send(res, 409, { error: 'headless' });
+    const draft = queue.draft(cfg, body.id);
+    if (!draft) return send(res, 404, { error: 'missing_draft' });
+    try { await execute({}, draft); }
+    catch (e) {
+      const known = ['not_connected', 'existing_draft', 'already_received', 'profile_mismatch', 'attachment_failed', 'attachment_unavailable'];
+      return send(res, 409, { error: known.includes(e.message) ? e.message : 'compose_failed' });
+    }
+    return send(res, 200, { ok: true });
+  }
   const save = req.method === 'PUT' && route === '/api/dashboard';
   if (!save && !(req.method === 'POST' && route === '/run')) return send(res, 404, { error: 'not_found' });
   const body = await readBody(req);
@@ -168,12 +206,29 @@ async function handle(req, res) {
         typeof body.mySlug !== 'string' || /[/?#\s]/.test(body.mySlug) || (!body.dryRun && !body.mySlug)) {
       return send(res, 400, { error: 'invalid_settings' });
     }
+    if (body.gapSeconds !== undefined) {
+      if (![0, 5, 15, 30, 60, 120].includes(body.gapSeconds)) return send(res, 400, { error: 'invalid_settings' });
+      cfg.gapSeconds = body.gapSeconds;
+    }
+    if (body.pollSeconds !== undefined) {
+      if (!Number.isInteger(body.pollSeconds) || (body.pollSeconds !== 0 && (body.pollSeconds < 30 || body.pollSeconds > 86400))) {
+        return send(res, 400, { error: 'invalid_settings' });
+      }
+      cfg.pollSeconds = body.pollSeconds;
+    }
     for (const key of [...flags, 'posts', 'mySlug']) cfg[key] = body[key];
     writeJson(configPath, cfg);
+    queue.prune(cfg.posts);
     schedule();
     return send(res, 200, dashboard());
   }
   if (body.revision && body.revision !== revision(loadConfig())) return send(res, 409, { error: 'stale_config' });
+  if (body.posts?.some(p => p.mode === 'auto')) {
+    const approved = loadConfig().posts.filter(p => p.mode === 'auto' && p.active !== false);
+    if (body.posts.some(p => p.mode === 'auto' && !approved.some(a => revision(a) === revision(p)))) {
+      return send(res, 400, { error: 'unapproved_auto' });
+    }
+  }
   const report = await execute(body);
   return send(res, 200, { ok: true, ...report });
 }

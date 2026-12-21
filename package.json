@@ -19,7 +19,7 @@
   "author": "Julien Bonnet (https://no-mad.io)",
   "main": "bot.js",
   "engines": {
-    "node": ">=18"
+    "node": ">=22.13"
   },
   "scripts": {
     "setup": "npm install && npx playwright install chromium",
@@ -32,6 +32,7 @@
   },
   "dependencies": {
     "@fontsource-variable/vazirmatn": "^5.3.1",
+    "file-type": "^22.4.0",
     "playwright": "^1.48.0"
   }
 }

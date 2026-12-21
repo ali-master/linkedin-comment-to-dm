@@ -3,47 +3,83 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>پیام‌رسان پست‌های لینکدین</title>
+  <title>استودیو پاسخ | لینکدین</title>
   <link rel="stylesheet" href="/style.css">
+  <script defer src="/rules.js"></script>
   <script defer src="/app.js"></script>
 </head>
 <body>
 <header><div class="wrap bar">
-  <h1><svg viewBox="0 0 32 32" width="38" height="38" aria-hidden="true"><rect width="32" height="32" rx="10" fill="#14685b"/><path d="M6 15 26 6 18 26 14 18Z" fill="#dbffb1"/><path d="m14 18 12-12" stroke="#14685b" stroke-width="1.5"/></svg>پیام‌رسان لینکدین</h1>
-  <div class="actions"><span id="mode" class="pill"></span><button id="settings">تنظیمات اجرا</button></div>
+  <h1><svg viewBox="0 0 42 42" width="40" height="40" aria-hidden="true"><rect width="42" height="42" rx="13" fill="#c6ff8d"/><path d="M9 19 34 8 24 34 19 23Z" fill="#123d37"/><path d="m19 23 15-15M14 27l-4 4" stroke="#c6ff8d" stroke-width="2"/></svg>استودیو پاسخ <small dir="ltr">LinkedIn</small></h1>
+  <div class="actions"><span id="mode" class="pill"></span><button id="settings">⚙ تنظیمات اجرا</button></div>
 </div></header>
 <main class="wrap" hidden>
   <div class="bar intro"><div><h2>مدیریت کمپین‌ها</h2><p id="status"></p></div>
-    <div class="actions"><button id="run">اجرای آزمایشی</button><button class="primary" id="add">＋ کمپین جدید</button></div>
+    <div class="actions"><button id="run">بررسی کامنت‌ها</button><button class="primary" id="add">＋ کمپین جدید</button></div>
   </div>
   <div class="metrics">
     <article>کمپین فعال<strong id="count"></strong></article>
+    <article>پیش‌نویس آماده<strong id="ready"></strong></article>
     <article>دایرکت ارسال‌شده<strong id="sent"></strong></article>
     <article>دعوت ارسال‌شده<strong id="invites"></strong></article>
-    <article>دریافت‌کننده یکتا<strong id="people"></strong></article>
+    <article>مخاطب یکتا<strong id="people"></strong></article>
   </div>
   <section class="panel">
-    <div class="bar tabs"><div class="actions"><button id="campaigns" aria-pressed="true">پست‌ها</button><button id="log" aria-pressed="false">تاریخچه ارسال</button></div><button id="refresh">↻ به‌روزرسانی</button></div>
+    <div class="bar tabs"><div class="actions"><button id="campaigns" aria-pressed="true">پست‌ها</button><button id="drafts" aria-pressed="false">پیش‌نویس‌ها</button><button id="log" aria-pressed="false">تاریخچه ارسال</button></div><button id="refresh" aria-label="به‌روزرسانی">↻</button></div>
     <div id="list"></div>
+    <div id="inbox" hidden><label>کمپین<select id="draftPost"></select></label><div id="draftRows"></div><button id="more" hidden>نمایش بیشتر</button></div>
     <div id="history" hidden><label>فیلتر پست <select id="filter"></select></label><div id="rows"></div></div>
   </section>
-  <p id="notice">در حالت آزمایشی پروفایل‌ها بررسی می‌شوند، اما هیچ پیام یا دعوتی ارسال نمی‌شود.</p>
+  <p id="notice">قفل ارسال روشن است. پیش‌نویس‌ها در همین دستگاه ذخیره می‌شوند و هیچ پیامی ارسال نمی‌شود.</p>
 </main>
 <dialog id="editor" aria-labelledby="title">
-  <form id="postForm">
-    <div class="bar"><h2 id="title">کمپین جدید</h2><button type="button" class="close" aria-label="بستن">×</button></div>
-    <div class="fields"><label>عنوان کمپین<input id="name" maxlength="120" placeholder="مثلاً راهنمای راه‌اندازی شبکه"></label>
-    <label>لینک پست لینکدین<input type="url" required id="url" dir="ltr" placeholder="https://www.linkedin.com/posts/…"></label>
-    <label>کلمات کلیدی<input id="keywords" dir="auto" placeholder="راهنما، لینک، GUIDE"></label>
-    <p>کلمات را با ویرگول فارسی یا انگلیسی جدا کنید. وجود یکی از آن‌ها کافی است.</p>
-    <label>نوع تطبیق<select id="match"><option value="word">کلمه کامل</option><option value="contains">بخشی از متن</option><option value="exact">کل کامنت</option><option value="all">همه کامنت‌ها</option></select></label>
-    <label>لینک منبع (اختیاری)<input type="url" id="resource" dir="ltr" placeholder="https://…"></label>
-    </div><div class="fields"><label>متن دایرکت<textarea id="dm" dir="auto" rows="4" maxlength="3000"></textarea></label>
-    <div class="actions"><button type="button" data-var="{firstName}">＋ نام کوچک</button><button type="button" data-var="{resourceUrl}">＋ لینک منبع</button></div>
-    <div class="preview">پیش‌نمایش پیام برای سارا<div dir="auto" id="preview"></div></div>
-    <label class="check"><input type="checkbox" id="active">کمپین فعال باشد</label>
-    </div><div class="bar"><button class="primary">ذخیره کمپین</button><button type="button" id="remove" class="danger">حذف کمپین</button></div>
-  </form>
+<form id="postForm">
+  <div class="bar studioHead"><div class="actions"><button type="button" class="close" aria-label="بستن">×</button><h2 id="title">کمپین جدید</h2></div>
+  <div class="actions modeSwitch"><label><input type="radio" name="delivery" id="draft" checked>فقط پیش‌نویس</label><label><input type="radio" name="delivery" id="auto">ارسال خودکار</label></div></div>
+  <div id="modeHint"></div>
+  <div class="studio">
+    <section class="fields">
+      <h3><span>۱</span> پست و مخاطب</h3>
+      <label>عنوان کمپین<input id="name" maxlength="120" placeholder="مثلاً انتشار راهنمای شبکه"></label>
+      <label>لینک پست لینکدین<input type="url" required id="url" dir="ltr" placeholder="https://www.linkedin.com/posts/…"></label>
+      <label>کدام کامنت‌ها بررسی شوند؟<select id="match"><option value="all">همه کامنت‌ها</option><option value="word">کلمه کامل</option><option value="contains">بخشی از متن</option><option value="exact">کل کامنت</option></select></label>
+      <label id="gate">کلمات ورودی<input id="keywords" dir="auto" placeholder="لینک، راهنما، فایل"></label>
+      <div class="bar"><b>ترتیب شرط‌ها</b><button type="button" class="mini" id="addRule">＋ افزودن شرط</button></div>
+      <div id="branches"></div>
+      <small>اولین شرطی که با کامنت مطابقت کند اجرا می‌شود.</small>
+    </section>
+    <section class="fields writing">
+      <h3><span>۲</span> <b id="branchTitle">پاسخ پیش‌فرض</b></h3>
+      <div id="condition" hidden>
+        <div class="bar"><label>اگر متن کامنت</label><div class="actions"><button type="button" id="up" aria-label="انتقال به بالا">↑</button><button type="button" id="down" aria-label="انتقال به پایین">↓</button><button type="button" id="deleteRule" class="danger">حذف</button></div></div>
+        <select id="operator" aria-label="نوع شرط"><option value="contains">شامل یکی از این عبارت‌ها بود</option><option value="word">شامل یکی از این کلمه‌های کامل بود</option><option value="exact">برابر یکی از این عبارت‌ها بود</option></select>
+        <input id="terms" dir="auto" aria-label="عبارت شرط" placeholder="ویدیو، فیلم، video">
+      </div>
+      <label>متن دایرکت<textarea id="dm" dir="auto" rows="4" maxlength="3000" placeholder="متن پیام را بنویسید…"></textarea></label>
+      <div class="actions vars"><button type="button" data-var="{firstName}">＋ نام</button><button type="button" data-var="{keyword}">＋ کلمه</button><button type="button" data-var="{comment}">＋ کامنت</button><button type="button" data-var="{resourceUrl}">＋ لینک</button></div>
+      <label>لینک منبع<input type="url" id="resource" dir="ltr" placeholder="https://…"></label>
+      <div class="upload"><label id="drop"><input id="file" type="file" accept="image/png,image/jpeg,image/gif,image/webp,video/mp4,video/quicktime,application/pdf"><b id="filename">＋ عکس، ویدیو یا PDF</b><small>تا ۵۰ مگابایت</small></label><button type="button" class="danger" id="clearFile" hidden>حذف</button></div>
+      <label>پاسخ عمومی به همان کامنت<input id="reply" maxlength="1250" dir="auto" placeholder="اختیاری، مثلاً فرستادم {firstName} جان"></label>
+      <div>واکنش به کامنت<div id="reactions" class="actions"></div></div>
+    </section>
+    <section class="fields simulation">
+      <h3><span>۳</span> آزمایش زنده</h3>
+      <label>نام نمونه<input id="sampleName" dir="auto" value="سارا"></label>
+      <label>یک کامنت امتحان کن<input id="sample" dir="auto" value="لینک رو می‌فرستی؟"></label>
+      <div id="simPath" aria-live="polite"></div>
+      <div class="phone">
+        <div class="actions"><i id="avatar"></i><b id="simName"></b></div>
+        <div class="incoming" id="incoming" dir="auto"></div>
+        <div id="publicPreview"></div>
+        <small>پیام خصوصی</small>
+        <div id="preview" dir="auto"></div>
+        <div id="attachmentPreview"></div>
+      </div>
+      <small>این شبیه‌سازی فقط روی دستگاه شما اجرا می‌شود.</small>
+    </section>
+  </div>
+  <div class="bar foot"><div class="actions"><label class="check"><input type="checkbox" id="active">کمپین فعال</label><button type="button" id="remove" class="danger">حذف کمپین</button></div><button class="primary" id="savePost">ذخیره کمپین</button></div>
+</form>
 </dialog>
 <dialog id="preferences" aria-labelledby="settingsTitle">
   <form id="prefsForm">
@@ -51,9 +87,10 @@
     <label>شناسه پروفایل خودتان<input id="mySlug" dir="ltr" placeholder="your-name" pattern="[^/?#\s]+"></label>
     <p>بخش بعد از <bdi>linkedin.com/in/</bdi> برای نادیده گرفتن کامنت‌های خودتان</p>
     <label class="check"><input type="checkbox" id="autoRun">بررسی خودکار پست‌های فعال</label>
-    <p id="interval"></p>
-    <label class="check"><input type="checkbox" id="dryRun">حالت آزمایشی، بدون ارسال</label>
-    <label class="check"><input type="checkbox" id="replyToComments">پاسخ عمومی زیر کامنت‌ها</label>
+    <p id="interval"></p><label>فاصله بررسی پس از اتمام اجرا<select id="poll"><option value="0">بازه تنظیمات قبلی</option><option value="30">۳۰ ثانیه</option><option value="60">۱ دقیقه</option><option value="300">۵ دقیقه</option><option value="900">۱۵ دقیقه</option></select></label>
+    <label>فاصله بین دو مخاطب هر پست<select id="gap"><option value="0">بازه تنظیمات قبلی</option><option value="5">۵ ثانیه</option><option value="15">۱۵ ثانیه</option><option value="30">۳۰ ثانیه</option><option value="60">۱ دقیقه</option><option value="120">۲ دقیقه</option></select></label>
+    <label class="check"><input type="checkbox" id="dryRun">قفل ارسال برای تمام کمپین‌ها</label>
+    <label class="check"><input type="checkbox" id="replyToComments">پاسخ عمومی پیش‌فرض در صورت خالی بودن پاسخ شاخه</label>
     <label class="check"><input type="checkbox" id="acceptIncomingInvites">پذیرش درخواست اتصال کامنت‌گذاران</label>
     <p class="warning">در اجرای واقعی، برای افراد خارج از شبکه درخواست اتصال ارسال می‌شود. لینکدین ممکن است حساب را به دلیل خودکارسازی محدود کند.</p>
     <button class="primary">ذخیره تنظیمات</button>

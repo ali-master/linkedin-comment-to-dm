@@ -25,6 +25,24 @@ function isResourceUrl(value) {
   }
 }
 
+const { compile, fill, norm, matcher } = require('./public/rules');
+const { validFile } = require('./media');
+
+function validAction(a, fallback) {
+  if (!a || typeof a !== 'object') return false;
+  const keys = [a.keyword ?? ''].flat();
+  const validKey = k => typeof k === 'string' && k.length <= 200 && (norm(k) || (fallback && k === ''));
+  const link = a.resourceUrl || '';
+  const dm = a.dm;
+  return keys.length <= 100 && (fallback || keys.length > 0) && keys.every(validKey) &&
+    [undefined, 'exact', 'contains', 'word'].includes(a.match) &&
+    (fallback && dm === undefined && !!link || typeof dm === 'string' && !!dm.trim() && dm.length <= 3000) &&
+    (a.reply === undefined || typeof a.reply === 'string' && a.reply.length <= 1250) &&
+    [undefined, '', 'like', 'celebrate', 'support', 'love', 'insightful', 'funny'].includes(a.reaction) &&
+    (link ? isResourceUrl(link) : !(dm + (a.reply || '')).includes('{resourceUrl}')) &&
+    (a.attachment == null || validFile(a.attachment));
+}
+
 function validPosts(posts) {
   if (!Array.isArray(posts)) return false;
   const seen = new Set();
@@ -33,49 +51,22 @@ function validPosts(posts) {
     const key = postKeyOf(p.url);
     if (seen.has(key)) return false;
     seen.add(key);
-    const keywords = Array.isArray(p.keyword) ? p.keyword : [p.keyword ?? ''];
-    return keywords.every(k => typeof k === 'string' && k.length <= 200 && (k === '' || norm(k))) &&
-      [undefined, 'exact', 'contains', 'word'].includes(p.match) &&
+    return [undefined, 'draft', 'auto'].includes(p.mode) &&
       (p.active === undefined || typeof p.active === 'boolean') &&
       (p.title === undefined || (typeof p.title === 'string' && p.title.length <= 120)) &&
-      (p.dm === undefined || (typeof p.dm === 'string' && p.dm.trim() && p.dm.length <= 3000)) &&
-      (p.resourceUrl === undefined || p.resourceUrl === '' || isResourceUrl(p.resourceUrl)) &&
-      (p.resourceUrl || (p.dm && !p.dm.includes('{resourceUrl}')));
+      validAction(p, true) && (p.rules === undefined || Array.isArray(p.rules) &&
+        p.rules.length <= 30 && p.rules.every(rule => validAction(rule, false)));
   });
 }
 
-function norm(text) {
-  return (text || '').toLowerCase().normalize('NFD').replace(/\p{M}|\u0640/gu, '')
-    .replace(/[يى]/g, 'ی').replace(/ك/g, 'ک').replace(/[\s\u200c]+/g, ' ').trim();
-}
-
 function matchesKeyword(post, text) {
-  const list = (Array.isArray(post.keyword) ? post.keyword : [post.keyword]).map(norm).filter(Boolean);
-  if (!list.length) return true;
-  const t = norm(text);
-  if (post.match === 'exact') {
-    const bare = t.replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
-    return list.includes(bare) || list.includes(t);
-  }
-  if (post.match === 'word') {
-    return list.some(k => {
-      const escaped = k.replace(/[.*+?^$|[\]{}()\\]/g, '\\$&');
-      return new RegExp('(^|[^\\p{L}\\p{N}])' + escaped + '($|[^\\p{L}\\p{N}])', 'u').test(t);
-    });
-  }
-  return list.some(k => t.includes(k));
-}
-
-function fill(template, vars) {
-  return template.replace(/\{(\w+)\}/g, (_, k) => Object.hasOwn(vars, k) ? vars[k] : '');
+  return matcher(post)(norm(text)) !== undefined;
 }
 
 function directMessage(post, messages, firstName, newlyConnected) {
-  const template = post.dm || (newlyConnected && messages.dmNewConnection) || messages.dm;
-  const chosen = Array.isArray(template) ? template[Math.floor(Math.random() * template.length)] : template;
-  const text = fill(chosen, { firstName, resourceUrl: post.resourceUrl || '' });
-  if (!text.trim()) throw new Error('Empty DM');
-  return text;
+  const plan = compile({ ...post, keyword: [], rules: [] }, messages)({ name: firstName, text: '' }, newlyConnected);
+  if (!plan.text.trim()) throw new Error('Empty DM');
+  return plan.text;
 }
 
-module.exports = { postKeyOf, validPosts, matchesKeyword, directMessage, fill };
+module.exports = { postKeyOf, validPosts, matchesKeyword, directMessage, fill, compile };

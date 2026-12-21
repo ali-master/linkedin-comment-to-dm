@@ -16,3 +16,6 @@ config.json
 *.tmp
 .env
 data/
+
+media/
+campaigns.sqlite*

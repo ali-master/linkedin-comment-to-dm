@@ -18,9 +18,11 @@
  *  npm run watch  -> tourne en boucle toutes les 12-20 min
  */
 const fs = require('fs');
+const queue = require('./queue');
+const actions = require('./actions');
 const { launch } = require('./browser');
 const { loadConfig, loadState, writeJson, statePath, leadsPath: LEADS_PATH } = require('./storage');
-const { postKeyOf, validPosts, matchesKeyword, directMessage, fill } = require('./campaigns');
+const { postKeyOf, validPosts, fill } = require('./campaigns');
 
 const rand = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -36,7 +38,7 @@ function saveState(state) {
 
 function appendLead(row) {
   const header = 'date,post,nom,slug,profil,statut,commentaire\n';
-  if (!fs.existsSync(LEADS_PATH)) fs.writeFileSync(LEADS_PATH, header);
+  if (!fs.existsSync(LEADS_PATH)) fs.writeFileSync(LEADS_PATH, header, { mode: 0o600 });
   const esc = (v) => `"${String(v ?? '').replace(/"/g, '""').replace(/\s+/g, ' ').trim()}"`;
   const line = [new Date().toISOString(), row.post, row.name, row.slug,
     `https://www.linkedin.com/in/${row.slug}/`, row.status, row.text].map(esc).join(',');
@@ -60,16 +62,6 @@ function inActiveHours(cfg) {
 
 async function isVisible(locator) {
   return locator.isVisible().catch(() => false);
-}
-
-// Tape comme un humain. Les retours à la ligne passent en Shift+Entrée
-// (sinon Entrée peut envoyer le message trop tôt).
-async function humanType(page, text) {
-  const lines = text.split('\n');
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i]) await page.keyboard.type(lines[i], { delay: rand(25, 70) });
-    if (i < lines.length - 1) await page.keyboard.press('Shift+Enter');
-  }
 }
 
 // ---------------------------------------------------------------- selectors
@@ -103,7 +95,6 @@ const SEL = {
 // ---------------------------------------------------------------- post page
 async function ensureLoggedIn(page) {
   await page.goto('https://www.linkedin.com/feed/', { waitUntil: 'domcontentloaded' });
-  await pause(1500, 3000);
   if (/\/(login|checkpoint|authwall|uas\/login)/.test(page.url())) {
     throw new Error('SESSION_EXPIRED');
   }
@@ -111,8 +102,8 @@ async function ensureLoggedIn(page) {
 
 async function openPost(page, url) {
   await page.goto(url, { waitUntil: 'domcontentloaded' });
-  await page.waitForSelector(SEL.comment, { timeout: 20000 }).catch(() => {});
-  await pause(1500, 3000);
+  if (/\/(login|checkpoint|authwall|uas\/login)/.test(page.url())) throw new Error('SESSION_EXPIRED');
+  await page.waitForSelector(SEL.comment, { timeout: 6500 }).catch(() => {});
   await loadAllComments(page);
 }
 
@@ -125,8 +116,10 @@ async function loadAllComments(page) {
       if (!(await isVisible(btn))) break;
     }
     await btn.scrollIntoViewIfNeeded().catch(() => {});
-    await btn.click().catch(() => {});
-    await pause(1200, 2500);
+    const n = await page.locator(SEL.comment).count();
+    await btn.click({ timeout: 3000 }).catch(() => {});
+    await page.locator(SEL.comment).nth(n).waitFor({ state: 'attached', timeout: 3500 }).catch(() => {});
+    if (await page.locator(SEL.comment).count() <= n) break;
   }
 }
 
@@ -140,7 +133,7 @@ async function extractComments(page) {
     const rawName = (nameEl ? nameEl.innerText : (a ? a.innerText : '')) || '';
     const name = rawName.split('\n').map((x) => x.trim()).filter(Boolean)[0] || '';
     return {
-      id: el.getAttribute('data-id') || '',
+      id: el.getAttribute('data-id') || el.getAttribute('componentkey') || '',
       slug: m ? decodeURIComponent(m[1]) : null,
       name: name.replace(/\s*[•·].*$/, '').trim(),
       text: (textEl ? textEl.innerText : '').trim(),
@@ -148,39 +141,16 @@ async function extractComments(page) {
   }), { commentName: SEL.commentName, commentText: SEL.commentText });
 }
 
-function commentLocator(page, c) {
-  if (c.id) return page.locator(`article[data-id="${c.id}"]`).first();
-  return page.locator(SEL.comment)
-    .filter({ has: page.locator(`a[href*="/in/${c.slug}"]`) })
-    .filter({ hasText: c.text.slice(0, 40) })
-    .last();
-}
-
 async function replyToComment(page, c, text) {
-  const box = commentLocator(page, c);
-  if (!(await isVisible(box))) return false;
-  await box.scrollIntoViewIfNeeded();
-  await pause();
-  await box.getByRole('button', { name: SEL.replyButton }).first().click();
-  await pause(1000, 1800);
-  const editor = box.locator('[contenteditable="true"]').last();
-  await editor.waitFor({ timeout: 8000 });
-  await editor.click();
-  await page.keyboard.press('End');
-  await page.keyboard.type(' ' + text, { delay: rand(25, 70) });
-  await pause(700, 1400);
-  let submit = box.locator(SEL.replySubmit).last();
-  if (!(await isVisible(submit))) submit = box.getByRole('button', { name: SEL.replySubmitName }).last();
-  await submit.click();
-  await pause(1500, 2500);
+  await actions.reply(page, SEL, c, text);
   return true;
 }
 
 // ---------------------------------------------------------------- profile page
 async function openProfile(page, slug) {
   await page.goto(`https://www.linkedin.com/in/${slug}/`, { waitUntil: 'domcontentloaded' });
+  if (/\/(login|checkpoint|authwall|uas\/login)/.test(page.url())) throw new Error('SESSION_EXPIRED');
   await page.locator(SEL.topCard).first().waitFor({ timeout: 20000 });
-  await pause(1500, 3500);
 }
 
 async function readMoreMenu(page, top) {
@@ -202,7 +172,8 @@ async function getRelation(page) {
   if (await isVisible(btn(SEL.accept))) return 'incoming';
   const connectLink = top.getByRole('link', { name: SEL.connect }).first();
   if (await isVisible(btn(SEL.connect)) || await isVisible(connectLink)) return 'not_connected';
-  const dist = (await top.locator(SEL.distance).first().innerText().catch(() => '')).trim();
+  const dist = (await top.locator(SEL.distance).first().innerText({timeout: 600}).catch(() => '')).trim();
+  if (!dist && /^(1st|1er)$/im.test(await top.innerText())) return 'connected';
   if (/^(1st|1er)/i.test(dist)) return 'connected';
   const menu = await readMoreMenu(page, top);
   if (/(remove connection|retirer la relation|supprimer la relation)/i.test(menu)) return 'connected';
@@ -242,35 +213,23 @@ async function sendInvite(page) {
   return (await getRelation(page)) === 'pending';
 }
 
-// -> 'sent' | 'already' | 'failed'
-async function sendDM(page, text, duplicateMarker) {
-  const top = page.locator(SEL.topCard).first();
-  const msg = top.locator('button, a').filter({ hasText: SEL.messageButton }).first();
-  if (!(await isVisible(msg))) return 'failed';
-  await msg.click();
-  const box = page.locator(SEL.msgBox).last();
-  await box.waitFor({ timeout: 15000 });
-  await pause(1500, 2500);
-
-  // A shared link can appear in different campaigns with different messages.
-  const history = await page.locator(SEL.msgHistory).last().innerText().catch(() => '');
-  if (duplicateMarker && history.includes(duplicateMarker)) { await closeConversation(page); return 'already'; }
-
-  await box.click();
-  await humanType(page, text);
-  await pause(800, 1500);
-  const sendBtn = page.locator(SEL.msgSend).last();
-  if (await sendBtn.isEnabled().catch(() => false)) await sendBtn.click();
-  else await page.keyboard.press('Enter');
-  await pause(1800, 3000);
-  await closeConversation(page);
-  return 'sent';
+async function prepareDraft(context, c) {
+  const page = await context.newPage();
+  try {
+    await openProfile(page, c.slug);
+    if (await getRelation(page) !== 'connected') throw new Error('not_connected');
+    const result = await actions.compose(page, SEL, c, c.output.text);
+    if (!result) throw new Error('already_received');
+    await page.bringToFront();
+  } catch (e) {
+    await page.close().catch(() => {});
+    throw e;
+  }
 }
 
-async function closeConversation(page) {
-  const close = page.getByRole('button', { name: SEL.msgClose }).last();
-  if (await isVisible(close)) await close.click().catch(() => {});
-  await pause(500, 1000);
+async function sendDM(page, text, marker, recipient) {
+  if (!recipient) throw new Error('verified_recipient_required');
+  return actions.sendDM(page, SEL, { ...recipient, output: { ...recipient.output, text } }, marker);
 }
 
 // ---------------------------------------------------------------- main run
@@ -279,9 +238,18 @@ async function closeConversation(page) {
 async function runOnce(context, { dryRunFlag = false, overrides = {} } = {}) {
   const cfg = { ...loadConfig() };
   if (Array.isArray(overrides.posts) && overrides.posts.length) cfg.posts = overrides.posts;
-  if (typeof overrides.dryRun === 'boolean') cfg.dryRun = overrides.dryRun;
+
   if (!validPosts(cfg.posts)) throw new Error('Invalid campaign configuration');
-  const dry = dryRunFlag || cfg.dryRun === true;
+  const dry = dryRunFlag || overrides.dryRun === true || cfg.dryRun !== false;
+  const page = await context.newPage();
+  try {
+    return await processPosts(page, cfg, dry, !dryRunFlag && !overrides.posts);
+  } finally {
+    await page.close().catch(() => {});
+  }
+}
+
+async function processPosts(page, cfg, dry, persist) {
   const report = { startedAt: new Date().toISOString(), dryRun: dry, skipped: null, posts: [], events: [], counters: null };
   const event = (post, c, action, detail = '') => report.events.push({
     post, action, name: c.name || '', slug: c.slug, profileUrl: `https://www.linkedin.com/in/${c.slug}/`, comment: c.text, detail,
@@ -290,7 +258,8 @@ async function runOnce(context, { dryRunFlag = false, overrides = {} } = {}) {
     report.skipped = 'no_active_posts';
     return report;
   }
-  if (!inActiveHours(cfg)) {
+  const outsideHours = !dry && !inActiveHours(cfg);
+  if (outsideHours && !cfg.posts.some(p => p.mode !== 'auto' && p.active !== false)) {
     log(`⏸  Hors plage horaire (${cfg.activeHours.join('h-')}h), rien à faire.`);
     report.skipped = 'outside_active_hours';
     return report;
@@ -300,58 +269,45 @@ async function runOnce(context, { dryRunFlag = false, overrides = {} } = {}) {
   const day = today();
   state.daily[day] = state.daily[day] || { dm: 0, invite: 0 };
   const counters = state.daily[day];
-  const page = context.pages()[0] || (await context.newPage());
+  const batches = [];
 
   log(dry ? '🧪 DRY RUN : rien ne sera envoyé.' : '🚀 Passage réel.');
   await ensureLoggedIn(page);
 
   for (const post of cfg.posts.filter((p) => p.active !== false)) {
+    if (outsideHours && post.mode === 'auto') continue;
     const postKey = postKeyOf(post.url);
     log(`📄 Post ${postKey} | mot-clé « ${post.keyword} »`);
     await openPost(page, post.url);
 
     const all = await extractComments(page);
-    const seen = new Set();
-    const matches = all.filter((c) => {
-      if (!c.slug || c.slug === cfg.mySlug || seen.has(c.slug)) return false;
-      if (!matchesKeyword(post, c.text)) return false;
-      seen.add(c.slug);
-      return true;
-    });
+    const draft = post.mode !== 'auto';
+    const batch = queue.ingest(post, all, cfg, state, persist && (draft || !dry));
+    const todo = draft ? [] : batch.pending || queue.pending(post, cfg, state);
+    report.posts.push({ post: postKey, url: post.url, keyword: post.keyword, comments: all.length,
+      matches: batch.count, toProcess: todo.length, drafts: draft ? batch.added : 0 });
+    if (!draft && !outsideHours) batches.push({ post, postKey, todo });
+  }
 
-    const now = Date.now();
-    const recheckMs = (cfg.recheckPendingEveryMinutes || 60) * 60e3;
-    const giveUpMs = (cfg.stopRecheckingAfterDays || 21) * 86400e3;
-    const todo = matches.filter((c) => {
-      const key = `${postKey}|${c.slug}`;
-      if (state.delivered[key]) return false;
-      const inv = state.invited[key];
-      if (inv && now - Date.parse(inv) > giveUpMs) return false;
-      const last = state.checked[key];
-      if (last && now - Date.parse(last) < recheckMs) return false;
-      return true;
-    });
-    // Les nouveaux d'abord, les invitations en attente ensuite
-    todo.sort((a, b) => Number(!!state.invited[`${postKey}|${a.slug}`]) - Number(!!state.invited[`${postKey}|${b.slug}`]));
-
-    log(`   ${all.length} commentaires, ${matches.length} avec le mot-clé, ${todo.length} à traiter.`);
-    report.posts.push({ post: postKey, url: post.url, keyword: post.keyword, comments: all.length, matches: matches.length, toProcess: todo.length });
-
+  // Collect every campaign before spending time in individual conversations.
+  for (const { post, postKey, todo } of batches) {
     const replies = [];
     let visits = 0;
     for (const c of todo) {
       if (visits >= (cfg.maxProfileVisitsPerRun || 15)) { log('   Limite de visites atteinte pour ce passage.'); break; }
       const key = `${postKey}|${c.slug}`;
-      const firstName = (c.name.split(' ')[0] || '').trim();
+      if (state.delivered[key]) continue;
+      if (!dry && (counters.dm >= cfg.dailyMaxDMs || !inActiveHours(cfg) || day !== today())) break;
 
       if (visits > 0) {
-        const [dMin, dMax] = cfg.delayBetweenPeopleSeconds || [40, 110];
-        await sleep(rand(dry ? Math.ceil(dMin / 3) : dMin, dry ? Math.ceil(dMax / 3) : dMax) * 1000);
+        const [min, max] = cfg.delayBetweenPeopleSeconds || [40, 110];
+        await sleep((cfg.gapSeconds || rand(min, max)) * 1000);
+        if (!dry && (!inActiveHours(cfg) || day !== today())) break;
       }
 
+      visits++;
       try {
         await openProfile(page, c.slug);
-        visits++;
         if (!dry) state.checked[key] = new Date().toISOString(); // un dry run ne modifie pas la mémoire
         let rel = await getRelation(page);
         log(`   👤 ${c.name || c.slug} -> ${rel}`);
@@ -365,11 +321,10 @@ async function runOnce(context, { dryRunFlag = false, overrides = {} } = {}) {
         }
 
         if (rel === 'connected') {
-          if (dry) { log('      (dry) enverrait le DM'); event(postKey, c, 'would_dm'); continue; }
+          if (dry) { log('      (dry) enverrait le DM'); event(postKey, c, 'would_dm', c.output.text); continue; }
           if (counters.dm >= cfg.dailyMaxDMs) { log('   Quota DM du jour atteint.'); event(postKey, c, 'daily_dm_limit'); break; }
-          // Message différent pour les nouvelles relations (invitation acceptée), s'il est défini.
-          const text = directMessage(post, cfg.messages, firstName, !!state.invited[key]);
-          const res = await sendDM(page, text, post.dm ? text : post.resourceUrl);
+          const text = c.output.text;
+          const res = await sendDM(page, text, post.dm || c.output.branch >= 0 ? text : post.resourceUrl, c);
           event(postKey, c, res === 'sent' ? 'dm_sent' : res === 'already' ? 'already_received' : 'dm_failed');
           if (res === 'sent' || res === 'already') {
             state.delivered[key] = new Date().toISOString();
@@ -379,6 +334,7 @@ async function runOnce(context, { dryRunFlag = false, overrides = {} } = {}) {
               replies.push({ c, key, type: 'dm' });
             }
             saveState(state);
+            if (persist) queue.complete(postKey, c.slug);
             appendLead({ post: postKey, name: c.name, slug: c.slug, status: res === 'sent' ? 'dm_envoye' : 'deja_recu', text: c.text });
           }
         } else if (rel === 'pending') {
@@ -402,6 +358,7 @@ async function runOnce(context, { dryRunFlag = false, overrides = {} } = {}) {
           event(postKey, c, 'unknown_relation');
         }
       } catch (e) {
+        if (e.message === 'SESSION_EXPIRED') throw e;
         log(`      ⚠️  erreur sur ${c.slug} : ${e.message.split('\n')[0]}`);
         event(postKey, c, 'error', e.message.split('\n')[0]);
       } finally {
@@ -409,31 +366,34 @@ async function runOnce(context, { dryRunFlag = false, overrides = {} } = {}) {
       }
     }
 
-    if (!dry && cfg.replyToComments && replies.length) {
-      log(`   💬 Réponses sous ${replies.length} commentaire(s)...`);
-      await openPost(page, post.url);
-      for (const r of replies) {
-        const rkey = `${r.key}|${r.type}`;
-        if (state.replied[rkey]) continue;
-        if (needsHumanReply(cfg, r.c.text)) {
-          log(`      ${r.c.name || r.c.slug} -> vraie question ou long commentaire : réponse à faire toi-même`);
-          event(postKey, r.c, 'needs_human_reply', r.type);
-          state.replied[rkey] = 'human';
-          saveState(state);
-          continue;
-        }
-        const text = pick(r.type === 'dm' ? cfg.messages.replyDm : cfg.messages.replyInvite);
+    const publicActions = replies.filter(r => cfg.replyToComments ||
+      r.type === 'dm' && (r.c.output.reply || r.c.output.reaction));
+    if (dry || !publicActions.length) continue;
+    await openPost(page, post.url);
+    for (const { c, key, type } of publicActions) {
+      const rkey = key + '|' + type;
+      if (type === 'dm' && c.output.reaction && !state.replied[key + '|reaction']) {
         try {
-          const ok = await replyToComment(page, r.c, fill(text, { firstName: (r.c.name.split(' ')[0] || '') }));
-          if (ok) state.replied[rkey] = new Date().toISOString();
-          log(`      ${r.c.name || r.c.slug} -> ${ok ? 'répondu' : 'commentaire introuvable'}`);
-          event(postKey, r.c, ok ? 'comment_replied' : 'comment_not_found', r.type);
-        } catch (e) {
-          log(`      ⚠️  réponse impossible (${r.c.slug}) : ${e.message.split('\n')[0]}`);
-        }
-        saveState(state);
-        await sleep(rand(15, 45) * 1000);
+          await actions.react(page, SEL, c);
+          state.replied[key + '|reaction'] = new Date().toISOString();
+          saveState(state);
+          event(postKey, c, 'reacted', c.output.reaction);
+        } catch { event(postKey, c, 'reaction_failed'); }
       }
+      const custom = type === 'dm' && c.output.reply;
+      if (state.replied[rkey] || (!cfg.replyToComments && !custom)) continue;
+      if (!custom && needsHumanReply(cfg, c.text)) {
+        event(postKey, c, 'needs_human_reply', type);
+        continue;
+      }
+      const template = type === 'dm' ? cfg.messages.replyDm : cfg.messages.replyInvite;
+      const text = custom || fill(pick(template), { firstName: c.name.split(' ')[0] });
+      try {
+        await replyToComment(page, c, text);
+        state.replied[rkey] = new Date().toISOString();
+        saveState(state);
+        event(postKey, c, 'comment_replied', type);
+      } catch { event(postKey, c, 'reply_failed'); }
     }
   }
   log(`✅ Fini. Aujourd'hui : ${counters.dm} DM, ${counters.invite} invitations.`);
@@ -462,8 +422,9 @@ async function main() {
       log('⚠️  Erreur :', e.message);
     }
     if (!watch) break;
-    const [wMin, wMax] = loadConfig().watchIntervalMinutes || [12, 20];
-    const wait = rand(wMin, wMax);
+    const current = loadConfig();
+    const [wMin, wMax] = current.watchIntervalMinutes || [12, 20];
+    const wait = current.pollSeconds ? current.pollSeconds / 60 : rand(wMin, wMax);
     log(`😴 Prochain passage dans ${wait} min (Ctrl+C pour arrêter).`);
     await sleep(wait * 60e3);
   } while (true);
@@ -473,4 +434,4 @@ async function main() {
 
 if (require.main === module) main();
 
-module.exports = { extractComments, getRelation, sendDM, sendInvite, acceptInvite, replyToComment, loadAllComments, runOnce, SEL };
+module.exports = { extractComments, getRelation, sendDM, sendInvite, acceptInvite, replyToComment, loadAllComments, prepareDraft, runOnce, SEL };
