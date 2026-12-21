@@ -10,10 +10,10 @@
     "n8n",
     "automation"
   ],
-  "homepage": "https://no-mad.io/en/lab/comment-to-dm",
+  "homepage": "https://github.com/ali-master/linkedin-comment-to-dm",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/julien-bonnet-io/linkedin-comment-to-dm.git"
+    "url": "git+https://github.com/ali-master/linkedin-comment-to-dm.git"
   },
   "license": "MIT",
   "author": "Julien Bonnet (https://no-mad.io)",
@@ -27,9 +27,11 @@
     "dry": "node bot.js --dry-run",
     "start": "node bot.js",
     "watch": "node bot.js --watch",
-    "server": "node server.js"
+    "server": "node server.js",
+    "test": "node --test"
   },
   "dependencies": {
+    "@fontsource-variable/vazirmatn": "^5.3.1",
     "playwright": "^1.48.0"
   }
 }

@@ -10,3 +10,9 @@ leads.csv
 .DS_Store
 Thumbs.db
 *.log
+
+# Local campaigns and atomic writes
+config.json
+*.tmp
+.env
+data/

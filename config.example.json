@@ -1,0 +1,38 @@
+{
+  "posts": [],
+  "mySlug": "",
+  "dryRun": true,
+  "replyToComments": false,
+  "acceptIncomingInvites": false,
+  "humanReply": {
+    "onQuestion": true,
+    "minWords": 25
+  },
+  "maxProfileVisitsPerRun": 15,
+  "dailyMaxDMs": 40,
+  "dailyMaxInvites": 15,
+  "activeHours": [
+    8,
+    21
+  ],
+  "watchIntervalMinutes": [
+    12,
+    20
+  ],
+  "delayBetweenPeopleSeconds": [
+    40,
+    110
+  ],
+  "recheckPendingEveryMinutes": 60,
+  "stopRecheckingAfterDays": 21,
+  "messages": {
+    "dm": "Hi {firstName}, thanks for your comment! {resourceUrl}",
+    "replyDm": [
+      "Sent by DM 📩"
+    ],
+    "replyInvite": [
+      "I sent you a connection request so I can share the resource."
+    ]
+  },
+  "autoRun": false
+}

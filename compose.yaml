@@ -1,0 +1,15 @@
+services:
+  dashboard:
+    build: .
+    init: true
+    restart: unless-stopped
+    shm_size: 1gb
+    ports:
+      - "127.0.0.1:3789:3789"
+    environment:
+      BOT_TOKEN: ${BOT_TOKEN:?Set BOT_TOKEN in .env}
+      TZ: ${TZ:-Asia/Tehran}
+    volumes:
+      - campaigns:/data
+volumes:
+  campaigns:

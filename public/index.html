@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>پیام‌رسان پست‌های لینکدین</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+<header><div class="wrap bar">
+  <h1><svg viewBox="0 0 32 32" width="38" height="38" aria-hidden="true"><rect width="32" height="32" rx="10" fill="#14685b"/><path d="M6 15 26 6 18 26 14 18Z" fill="#dbffb1"/><path d="m14 18 12-12" stroke="#14685b" stroke-width="1.5"/></svg>پیام‌رسان لینکدین</h1>
+  <div class="actions"><span id="mode" class="pill"></span><button id="settings">تنظیمات اجرا</button></div>
+</div></header>
+<main class="wrap" hidden>
+  <div class="bar intro"><div><h2>مدیریت کمپین‌ها</h2><p id="status"></p></div>
+    <div class="actions"><button id="run">اجرای آزمایشی</button><button class="primary" id="add">＋ کمپین جدید</button></div>
+  </div>
+  <div class="metrics">
+    <article>کمپین فعال<strong id="count"></strong></article>
+    <article>دایرکت ارسال‌شده<strong id="sent"></strong></article>
+    <article>دعوت ارسال‌شده<strong id="invites"></strong></article>
+    <article>دریافت‌کننده یکتا<strong id="people"></strong></article>
+  </div>
+  <section class="panel">
+    <div class="bar tabs"><div class="actions"><button id="campaigns" aria-pressed="true">پست‌ها</button><button id="log" aria-pressed="false">تاریخچه ارسال</button></div><button id="refresh">↻ به‌روزرسانی</button></div>
+    <div id="list"></div>
+    <div id="history" hidden><label>فیلتر پست <select id="filter"></select></label><div id="rows"></div></div>
+  </section>
+  <p id="notice">در حالت آزمایشی پروفایل‌ها بررسی می‌شوند، اما هیچ پیام یا دعوتی ارسال نمی‌شود.</p>
+</main>
+<dialog id="editor" aria-labelledby="title">
+  <form id="postForm">
+    <div class="bar"><h2 id="title">کمپین جدید</h2><button type="button" class="close" aria-label="بستن">×</button></div>
+    <div class="fields"><label>عنوان کمپین<input id="name" maxlength="120" placeholder="مثلاً راهنمای راه‌اندازی شبکه"></label>
+    <label>لینک پست لینکدین<input type="url" required id="url" dir="ltr" placeholder="https://www.linkedin.com/posts/…"></label>
+    <label>کلمات کلیدی<input id="keywords" dir="auto" placeholder="راهنما، لینک، GUIDE"></label>
+    <p>کلمات را با ویرگول فارسی یا انگلیسی جدا کنید. وجود یکی از آن‌ها کافی است.</p>
+    <label>نوع تطبیق<select id="match"><option value="word">کلمه کامل</option><option value="contains">بخشی از متن</option><option value="exact">کل کامنت</option><option value="all">همه کامنت‌ها</option></select></label>
+    <label>لینک منبع (اختیاری)<input type="url" id="resource" dir="ltr" placeholder="https://…"></label>
+    </div><div class="fields"><label>متن دایرکت<textarea id="dm" dir="auto" rows="4" maxlength="3000"></textarea></label>
+    <div class="actions"><button type="button" data-var="{firstName}">＋ نام کوچک</button><button type="button" data-var="{resourceUrl}">＋ لینک منبع</button></div>
+    <div class="preview">پیش‌نمایش پیام برای سارا<div dir="auto" id="preview"></div></div>
+    <label class="check"><input type="checkbox" id="active">کمپین فعال باشد</label>
+    </div><div class="bar"><button class="primary">ذخیره کمپین</button><button type="button" id="remove" class="danger">حذف کمپین</button></div>
+  </form>
+</dialog>
+<dialog id="preferences" aria-labelledby="settingsTitle">
+  <form id="prefsForm">
+    <div class="bar"><h2 id="settingsTitle">تنظیمات اجرا</h2><button type="button" class="close" aria-label="بستن">×</button></div>
+    <label>شناسه پروفایل خودتان<input id="mySlug" dir="ltr" placeholder="your-name" pattern="[^/?#\s]+"></label>
+    <p>بخش بعد از <bdi>linkedin.com/in/</bdi> برای نادیده گرفتن کامنت‌های خودتان</p>
+    <label class="check"><input type="checkbox" id="autoRun">بررسی خودکار پست‌های فعال</label>
+    <p id="interval"></p>
+    <label class="check"><input type="checkbox" id="dryRun">حالت آزمایشی، بدون ارسال</label>
+    <label class="check"><input type="checkbox" id="replyToComments">پاسخ عمومی زیر کامنت‌ها</label>
+    <label class="check"><input type="checkbox" id="acceptIncomingInvites">پذیرش درخواست اتصال کامنت‌گذاران</label>
+    <p class="warning">در اجرای واقعی، برای افراد خارج از شبکه درخواست اتصال ارسال می‌شود. لینکدین ممکن است حساب را به دلیل خودکارسازی محدود کند.</p>
+    <button class="primary">ذخیره تنظیمات</button>
+  </form>
+</dialog>
+<dialog id="auth" aria-label="ورود"><form id="login"><label>توکن داشبورد<input required type="password" dir="ltr" id="token" autocomplete="current-password"></label><button class="primary">ورود</button></form></dialog>
+<dialog id="report" aria-labelledby="result"><div class="bar"><h2 id="result">نتیجه اجرا</h2><button type="button" class="close" aria-label="بستن">×</button></div><div id="details"></div></dialog>
+<div id="toast" role="status" hidden></div>
+</body></html>

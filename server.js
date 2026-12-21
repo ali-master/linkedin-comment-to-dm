@@ -21,12 +21,16 @@ const fs = require('fs');
 const path = require('path');
 const { launch } = require('./browser');
 const { runOnce } = require('./bot');
-const CONFIG_PATH = path.join(__dirname, 'config.json');
+const { createHash } = require('node:crypto');
+const { configPath, leadsPath: LEADS_PATH, loadConfig, loadState, writeJson } = require('./storage');
+const { validPosts, postKeyOf } = require('./campaigns');
 
 const PORT = Number(process.env.PORT) || 3789;
 const HOST = process.env.HOST || '127.0.0.1';
 const TOKEN = process.env.BOT_TOKEN || '';
-const LEADS_PATH = path.join(__dirname, 'leads.csv');
+if (!TOKEN && !['127.0.0.1', 'localhost', '::1'].includes(HOST)) {
+  throw new Error('Set BOT_TOKEN before listening on a network interface');
+}
 
 let context = null;
 let busy = false;
@@ -36,12 +40,14 @@ const log = (...a) => console.log(`[${new Date().toLocaleTimeString('fr-FR')}]`,
 
 function send(res, status, body) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
-  res.end(JSON.stringify(body, null, 2));
+  res.end(JSON.stringify(body));
 }
 
 function readBody(req) {
   return new Promise((resolve) => {
     let data = '';
+    req.setEncoding('utf8');
+    req.on('error', () => resolve(null));
     req.on('data', (c) => { data += c; if (data.length > 1e6) req.destroy(); });
     req.on('end', () => { try { resolve(data ? JSON.parse(data) : {}); } catch { resolve(null); } });
   });
@@ -67,66 +73,127 @@ function parseCsv(text) {
   return header ? data.map((r) => Object.fromEntries(header.map((h, i) => [h, r[i] ?? '']))) : [];
 }
 
-async function getContext() {
-  if (context) {
-    try { context.pages(); return context; } catch { context = null; }
-  }
-  // headless: true possible sur un serveur, mais plus facile à détecter : préférer xvfb-run (écran virtuel).
-  const headless = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8')).headless === true;
-  context = await launch({ headless });
-  context.on('close', () => { context = null; });
-  return context;
+const assets = new Map([
+  ['/', ['public/index.html', 'text/html; charset=utf-8']],
+  ['/app.js', ['public/app.js', 'text/javascript; charset=utf-8']],
+  ['/style.css', ['public/style.css', 'text/css']],
+  ['/font.woff2', ['node_modules/@fontsource-variable/vazirmatn/files/vazirmatn-arabic-wght-normal.woff2', 'font/woff2']],
+]);
+const revision = cfg => createHash('sha256').update(JSON.stringify(cfg)).digest('hex');
+const leads = () => fs.existsSync(LEADS_PATH) ? parseCsv(fs.readFileSync(LEADS_PATH, 'utf8')) : [];
+let timer;
+let nextRun = null;
+
+function schedule() {
+  clearTimeout(timer);
+  nextRun = null;
+  const cfg = loadConfig();
+  if (busy || !cfg.autoRun || !cfg.posts.some(p => p.active !== false)) return;
+  const [min, max] = cfg.watchIntervalMinutes || [12, 20];
+  const delay = Math.max(1, Math.floor(min + Math.random() * (max - min + 1))) * 60000;
+  nextRun = new Date(Date.now() + delay).toISOString();
+  timer = setTimeout(() => execute({}).catch(e => log('Scheduled run failed:', e.message)), delay);
 }
 
-const server = http.createServer(async (req, res) => {
-  if (TOKEN && req.headers['x-bot-token'] !== TOKEN) return send(res, 401, { ok: false, error: 'invalid_token' });
-  const url = new URL(req.url, `http://${req.headers.host}`);
-
-  if (req.method === 'GET' && url.pathname === '/health') {
-    return send(res, 200, { ok: true, busy, lastRun });
-  }
-
-  if (req.method === 'GET' && url.pathname === '/leads') {
-    const leads = fs.existsSync(LEADS_PATH) ? parseCsv(fs.readFileSync(LEADS_PATH, 'utf8')) : [];
-    return send(res, 200, { ok: true, count: leads.length, leads });
-  }
-
-  if (req.method === 'POST' && url.pathname === '/run') {
-    if (busy) return send(res, 409, { ok: false, error: 'already_running' });
-    const body = await readBody(req);
-    if (body === null) return send(res, 400, { ok: false, error: 'invalid_json' });
-    busy = true;
-    log(`▶️  Passage demandé${body.dryRun ? ' (dry run)' : ''}`);
-    try {
-      const ctx = await getContext();
-      const report = await runOnce(ctx, { overrides: body });
-      lastRun = { at: new Date().toISOString(), ok: true, events: report.events.length };
-      return send(res, 200, { ok: true, ...report });
-    } catch (e) {
-      const expired = e.message === 'SESSION_EXPIRED';
-      lastRun = { at: new Date().toISOString(), ok: false, error: e.message };
-      log(expired ? '🔒 Session expirée : lance « npm run login ».' : `⚠️  ${e.message}`);
-      return send(res, expired ? 401 : 500, { ok: false, error: expired ? 'session_expired' : e.message });
-    } finally {
-      busy = false;
+async function execute(overrides) {
+  busy = true;
+  clearTimeout(timer);
+  nextRun = null;
+  try {
+    const cfg = loadConfig();
+    if (!context) {
+      context = await launch({ headless: process.env.HEADLESS === 'true' || cfg.headless === true });
+      context.on('close', () => { context = null; });
     }
+    const report = await runOnce(context, { overrides });
+    lastRun = { at: new Date().toISOString(), ok: true, events: report.events.length,
+      skipped: report.skipped, dryRun: report.dryRun };
+    return report;
+  } catch (e) {
+    lastRun = { at: new Date().toISOString(), ok: false, error: e.message.split('\n')[0] };
+    throw e;
+  } finally {
+    busy = false;
+    schedule();
   }
+}
 
-  send(res, 404, { ok: false, error: 'not_found' });
+function dashboard() {
+  const cfg = loadConfig();
+  const state = loadState();
+  const history = leads().reverse().map(row => ({
+    ...row, message: row.statut === 'dm_envoye' ? state.messages[row.post + '|' + row.slug] : undefined,
+  }));
+  return { revision: revision(cfg), keys: cfg.posts.map(p => postKeyOf(p.url)), posts: cfg.posts, dryRun: cfg.dryRun,
+    autoRun: !!cfg.autoRun, mySlug: cfg.mySlug, replyToComments: !!cfg.replyToComments,
+    acceptIncomingInvites: !!cfg.acceptIncomingInvites, activeHours: cfg.activeHours || [0, 24],
+    interval: cfg.watchIntervalMinutes || [12, 20], history, busy, lastRun, nextRun };
+}
+
+async function handle(req, res) {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Security-Policy', "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  const route = req.url.split('?')[0];
+  if (req.method === 'GET' && assets.has(route)) {
+    const [file, type] = assets.get(route);
+    res.setHeader('Content-Type', type);
+    return res.end(fs.readFileSync(path.join(__dirname, file)));
+  }
+  if (TOKEN && req.headers['x-bot-token'] !== TOKEN) return send(res, 401, { error: 'invalid_token' });
+  if (!TOKEN && req.headers['sec-fetch-site'] === 'cross-site') return send(res, 403, { error: 'invalid_origin' });
+  if (!TOKEN && !/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(req.headers.host)) {
+    return send(res, 403, { error: 'invalid_host' });
+  }
+  if (req.headers.origin && !['http://', 'https://'].some(s => req.headers.origin === s + req.headers.host)) {
+    return send(res, 403, { error: 'invalid_origin' });
+  }
+  if (req.method === 'GET' && route === '/health') return send(res, 200, { ok: true, busy, lastRun, nextRun });
+  if (req.method === 'GET' && route === '/leads') {
+    const rows = leads();
+    return send(res, 200, { ok: true, count: rows.length, leads: rows });
+  }
+  if (req.method === 'GET' && route === '/api/dashboard') return send(res, 200, dashboard());
+  const save = req.method === 'PUT' && route === '/api/dashboard';
+  if (!save && !(req.method === 'POST' && route === '/run')) return send(res, 404, { error: 'not_found' });
+  const body = await readBody(req);
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return send(res, 400, { error: 'invalid_json' });
+  if (busy) return send(res, 409, { error: 'already_running' });
+  if (body.posts !== undefined && !validPosts(body.posts)) return send(res, 400, { error: 'invalid_posts' });
+  if (save) {
+    const cfg = loadConfig();
+    if (revision(cfg) !== body.revision) return send(res, 409, { error: 'stale_config' });
+    const flags = ['autoRun', 'dryRun', 'replyToComments', 'acceptIncomingInvites'];
+    if (!Array.isArray(body.posts) || flags.some(k => typeof body[k] !== 'boolean') ||
+        typeof body.mySlug !== 'string' || /[/?#\s]/.test(body.mySlug) || (!body.dryRun && !body.mySlug)) {
+      return send(res, 400, { error: 'invalid_settings' });
+    }
+    for (const key of [...flags, 'posts', 'mySlug']) cfg[key] = body[key];
+    writeJson(configPath, cfg);
+    schedule();
+    return send(res, 200, dashboard());
+  }
+  if (body.revision && body.revision !== revision(loadConfig())) return send(res, 409, { error: 'stale_config' });
+  const report = await execute(body);
+  return send(res, 200, { ok: true, ...report });
+}
+
+const server = http.createServer((req, res) => {
+  handle(req, res).catch(e => {
+    log(e.message);
+    const expired = e.message === 'SESSION_EXPIRED';
+    send(res, expired ? 401 : 500, { ok: false, error: expired ? 'session_expired' : 'server_error' });
+  });
 });
-
-// Un passage peut durer longtemps (pauses entre les personnes) : pas de délai côté serveur.
-server.requestTimeout = 0;
-server.headersTimeout = 0;
-server.timeout = 0;
-
 server.listen(PORT, HOST, () => {
-  log(`🤖 Bot prêt sur http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}  (GET /health, POST /run, GET /leads)`);
-  if (HOST !== '127.0.0.1' && !TOKEN) log('⚠️  Le serveur écoute sur le réseau sans BOT_TOKEN : définis-en un.');
+  log('Dashboard http://' + HOST + ':' + PORT);
+  schedule();
 });
-
-process.on('SIGINT', async () => {
-  log('Arrêt.');
+async function stop() {
+  clearTimeout(timer);
+  server.close();
   if (context) await context.close().catch(() => {});
   process.exit(0);
-});
+}
+process.on('SIGINT', stop);
+process.on('SIGTERM', stop);

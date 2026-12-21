@@ -18,34 +18,20 @@
  *  npm run watch  -> tourne en boucle toutes les 12-20 min
  */
 const fs = require('fs');
-const path = require('path');
 const { launch } = require('./browser');
+const { loadConfig, loadState, writeJson, statePath, leadsPath: LEADS_PATH } = require('./storage');
+const { postKeyOf, validPosts, matchesKeyword, directMessage, fill } = require('./campaigns');
 
-const ROOT = __dirname;
-const CONFIG_PATH = path.join(ROOT, 'config.json');
-const STATE_PATH = path.join(ROOT, 'state.json');
-const LEADS_PATH = path.join(ROOT, 'leads.csv');
-
-// ---------------------------------------------------------------- utils
 const rand = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const pause = (min = 800, max = 2200) => sleep(rand(min, max));
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
-const norm = (s) => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 const today = () => new Date().toISOString().slice(0, 10);
 const ts = () => new Date().toLocaleTimeString('fr-FR');
 const log = (...a) => console.log(`[${ts()}]`, ...a);
 
-function loadConfig() {
-  return JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
-}
-
-function loadState() {
-  const empty = { delivered: {}, invited: {}, checked: {}, replied: {}, daily: {} };
-  try { return { ...empty, ...JSON.parse(fs.readFileSync(STATE_PATH, 'utf8')) }; } catch { return empty; }
-}
 function saveState(state) {
-  fs.writeFileSync(STATE_PATH, JSON.stringify(state, null, 2));
+  writeJson(statePath, state);
 }
 
 function appendLead(row) {
@@ -57,44 +43,14 @@ function appendLead(row) {
   fs.appendFileSync(LEADS_PATH, line + '\n');
 }
 
-function postKeyOf(url) {
-  const m = url.match(/(\d{19})/);
-  return m ? m[1] : url;
-}
-
-function fill(template, vars) {
-  return template.replace(/\{(\w+)\}/g, (_, k) => (vars[k] ?? ''));
-}
-
 // Un commentaire qui pose une vraie question (ou qui ouvre une discussion) mérite une réponse humaine :
 // le bot envoie quand même la ressource en DM, mais ne colle pas de réponse automatique dessous.
 function needsHumanReply(cfg, text) {
   const rule = cfg.humanReply || { onQuestion: true, minWords: 25 };
   if (rule.enabled === false) return false;
   const words = (text || '').trim().split(/\s+/).filter(Boolean).length;
-  return (rule.onQuestion !== false && /\?/.test(text || '')) || (rule.minWords && words >= rule.minWords);
+  return (rule.onQuestion !== false && /[?؟]/.test(text || '')) || (rule.minWords && words >= rule.minWords);
 }
-
-// Le commentaire correspond-il à la demande ? posts[].keyword : un mot ou une liste ("" = tout commentaire).
-// posts[].match : "contains" (défaut, le mot n'importe où), "word" (mot entier), "exact" (le commentaire
-// ne contient que le mot-clé, à la ponctuation et aux emojis près).
-function matchesKeyword(post, text) {
-  const list = (Array.isArray(post.keyword) ? post.keyword : [post.keyword]).map((k) => norm(k).trim()).filter(Boolean);
-  if (!list.length) return true;
-  const t = norm(text);
-  const mode = post.match || 'contains';
-  if (mode === 'exact') {
-    const bare = t.replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
-    return list.includes(bare);
-  }
-  if (mode === 'word') {
-    return list.some((k) => new RegExp(`(^|[^\\p{L}\\p{N}])${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}\\p{N}])`, 'u').test(t));
-  }
-  return list.some((k) => t.includes(k));
-}
-
-// Un texte ou une liste de variantes (une tirée au hasard).
-const variant = (v) => (Array.isArray(v) ? pick(v) : v);
 
 function inActiveHours(cfg) {
   const [start, end] = cfg.activeHours || [0, 24];
@@ -286,7 +242,7 @@ async function sendInvite(page) {
 }
 
 // -> 'sent' | 'already' | 'failed'
-async function sendDM(page, text, resourceUrl) {
+async function sendDM(page, text, duplicateMarker) {
   const top = page.locator(SEL.topCard).first();
   const msg = top.locator('button, a').filter({ hasText: SEL.messageButton }).first();
   if (!(await isVisible(msg))) return 'failed';
@@ -295,9 +251,9 @@ async function sendDM(page, text, resourceUrl) {
   await box.waitFor({ timeout: 15000 });
   await pause(1500, 2500);
 
-  // Filet de sécurité : si le lien a déjà été envoyé dans cette conversation, on n'envoie pas.
+  // A shared link can appear in different campaigns with different messages.
   const history = await page.locator(SEL.msgHistory).last().innerText().catch(() => '');
-  if (resourceUrl && history.includes(resourceUrl)) { await closeConversation(page); return 'already'; }
+  if (duplicateMarker && history.includes(duplicateMarker)) { await closeConversation(page); return 'already'; }
 
   await box.click();
   await humanType(page, text);
@@ -323,11 +279,16 @@ async function runOnce(context, { dryRunFlag = false, overrides = {} } = {}) {
   const cfg = { ...loadConfig() };
   if (Array.isArray(overrides.posts) && overrides.posts.length) cfg.posts = overrides.posts;
   if (typeof overrides.dryRun === 'boolean') cfg.dryRun = overrides.dryRun;
+  if (!validPosts(cfg.posts)) throw new Error('Invalid campaign configuration');
   const dry = dryRunFlag || cfg.dryRun === true;
   const report = { startedAt: new Date().toISOString(), dryRun: dry, skipped: null, posts: [], events: [], counters: null };
   const event = (post, c, action, detail = '') => report.events.push({
     post, action, name: c.name || '', slug: c.slug, profileUrl: `https://www.linkedin.com/in/${c.slug}/`, comment: c.text, detail,
   });
+  if (!cfg.posts.some(p => p.active !== false)) {
+    report.skipped = 'no_active_posts';
+    return report;
+  }
   if (!inActiveHours(cfg)) {
     log(`⏸  Hors plage horaire (${cfg.activeHours.join('h-')}h), rien à faire.`);
     report.skipped = 'outside_active_hours';
@@ -395,7 +356,8 @@ async function runOnce(context, { dryRunFlag = false, overrides = {} } = {}) {
         log(`   👤 ${c.name || c.slug} -> ${rel}`);
 
         if (rel === 'incoming') {
-          if (dry || !cfg.acceptIncomingInvites) { log('      (dry) accepterait son invitation puis enverrait le DM'); event(postKey, c, 'would_accept_and_dm'); continue; }
+          if (!cfg.acceptIncomingInvites) { event(postKey, c, 'invite_ignored'); continue; }
+          if (dry) { event(postKey, c, 'would_accept_and_dm'); continue; }
           rel = (await acceptInvite(page)) ? 'connected' : 'unknown';
           log(`      invitation acceptée -> ${rel}`);
           event(postKey, c, 'invite_accepted', rel);
@@ -405,14 +367,17 @@ async function runOnce(context, { dryRunFlag = false, overrides = {} } = {}) {
           if (dry) { log('      (dry) enverrait le DM'); event(postKey, c, 'would_dm'); continue; }
           if (counters.dm >= cfg.dailyMaxDMs) { log('   Quota DM du jour atteint.'); event(postKey, c, 'daily_dm_limit'); break; }
           // Message différent pour les nouvelles relations (invitation acceptée), s'il est défini.
-          const tpl = state.invited[key] && cfg.messages.dmNewConnection ? cfg.messages.dmNewConnection : cfg.messages.dm;
-          const text = fill(variant(tpl), { firstName, resourceUrl: post.resourceUrl });
-          const res = await sendDM(page, text, post.resourceUrl);
-          log(`      DM -> ${res}`);
+          const text = directMessage(post, cfg.messages, firstName, !!state.invited[key]);
+          const res = await sendDM(page, text, post.dm ? text : post.resourceUrl);
           event(postKey, c, res === 'sent' ? 'dm_sent' : res === 'already' ? 'already_received' : 'dm_failed');
           if (res === 'sent' || res === 'already') {
             state.delivered[key] = new Date().toISOString();
-            if (res === 'sent') { counters.dm++; replies.push({ c, key, type: 'dm' }); }
+            if (res === 'sent') {
+              state.messages[key] = text;
+              counters.dm++;
+              replies.push({ c, key, type: 'dm' });
+            }
+            saveState(state);
             appendLead({ post: postKey, name: c.name, slug: c.slug, status: res === 'sent' ? 'dm_envoye' : 'deja_recu', text: c.text });
           }
         } else if (rel === 'pending') {
@@ -481,7 +446,7 @@ async function main() {
   const watch = args.includes('--watch');
   const dryRunFlag = args.includes('--dry-run');
   const cfg = loadConfig();
-  const context = await launch({ headless: cfg.headless === true });
+  const context = await launch({ headless: cfg.headless === true || process.env.HEADLESS === "true" });
   const stop = async () => { log('Arrêt.'); await context.close().catch(() => {}); process.exit(0); };
   process.on('SIGINT', stop);
 

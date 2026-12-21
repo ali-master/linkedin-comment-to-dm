@@ -1,47 +1,80 @@
-# LinkedIn comment-to-DM bot
+# LinkedIn comment-to-DM campaigns
 
-**English** · [Français](README.fr.md)
+A self-hosted Node.js and Playwright application with a Persian, right-to-left dashboard. Each post has its own keyword list, message, optional link and active switch. The dashboard shows message history, invitations, unique recipients and per-post totals.
 
-Automatically sends a resource by direct message to everyone who comments a keyword under your LinkedIn post, the mechanism behind the "comment GUIDE to get the resource" posts.
-It runs on your computer (or a small server) with your own LinkedIn session, no paid API. Use it on its own, or drive it from n8n, Make or Zapier.
+This MIT fork builds on [Julien Bonnet's project](https://github.com/julien-bonnet-io/linkedin-comment-to-dm). The [original French guide](README.fr.md) covers the upstream CLI.
 
-Full guide (context, how it works, limits, alternatives): https://no-mad.io/en/lab/comment-to-dm
+> [LinkedIn prohibits automated activity](https://www.linkedin.com/help/linkedin/answer/a1341543) and may restrict accounts. Even a dry run visits profiles. Use offline tests for development. Only contact people who requested the resource.
 
-> Code comments and default messages are in French. Rewrite the messages in `config.json`.
+## Start locally
 
-## What it does
-
-On every run, for every post listed in `config.json`:
-
-1. Opens the post and loads all comments
-2. Keeps the ones matching the keyword (case and accent insensitive; several keywords and match modes available; empty keyword = every comment), once per person
-3. Visits each person's profile:
-   - **already connected**: sends the DM with the resource
-   - **sent you an invitation**: accepts it, then sends the DM
-   - **not connected**: sends an invitation (no note); on a later run, once accepted, they get the DM
-   - **invitation pending**: checks again later (at most every 60 min, for 21 days)
-4. Replies under each handled comment ("Sent by DM 📩"…), except real questions, left to a human
-5. Logs everything in `leads.csv`
-
-## Install (once)
-
-Requirements: [Node.js](https://nodejs.org) 18+, ideally Google Chrome.
+Use a supported Node.js LTS release and run these commands from the repository root.
 
 ```bash
-cd linkedin-comment-to-dm
-npm run setup      # installs Playwright + browser
-npm run login      # opens a window: log in to LinkedIn, then press Enter in the terminal
+npm ci
+npx playwright install chromium  # Optional when Chrome is available
+npm run server
 ```
 
-> Windows: if PowerShell blocks `npm` ("running scripts is disabled"), use `npm.cmd` instead.
-> Paths with spaces: wrap them in quotes, `cd "C:\Users\me\Desktop\My folder\linkedin-comment-to-dm"`.
+Open [the dashboard](http://127.0.0.1:3789). You can create and edit campaigns without a LinkedIn session. The first save creates a private `config.json` using `config.example.json` as its starting point. Existing local configurations take precedence. Back up your local files before updating from the upstream version that tracked config.json.
 
-The session is stored in `.browser-profile/`. If LinkedIn logs you out, run `npm run login` again.
+1. Add the post URL and title. Separate keywords with English or Persian commas. Select whole word, substring, exact comment or all comments. Matching ignores case, normalizes Arabic and Persian variants of Kaf and Yeh, and treats a zero-width non-joiner as a space.
+2. Enter the complete DM. Use `{firstName}` and optionally `{resourceUrl}`. The per-post message takes priority for both existing and new connections. The preview uses a sample first name.
+3. Set your profile slug in run settings. Automatic checks, public replies and accepting incoming requests are off by default. Dry run is on. The scheduler uses server time and starts after the first configured interval. Changes apply to the next run. Do not start a second worker on the same profile.
+4. Before a browser run, stop the server, run `npm run login`, sign in manually in the dedicated window and press Enter in the terminal. Restart `npm run server`. On macOS the launcher can use an installed Chrome Canary when stable Chrome and bundled Chromium are unavailable.
+5. Review the dry-run report. Disabling dry run permits live DMs **and outgoing invitations**. People outside the network only receive their DM after connecting. Previously contacted people are skipped for the same post even if the campaign is deleted and added again.
 
-## Configuration: `config.json`
+The history tab filters by post. The displayed DM is the text recorded at send time. Legacy CSV entries may lack message bodies. Counts reflect actions taken by the browser, not delivery receipts. The server rejects edits during runs and stale saves from other tabs.
+
+## Docker Compose
+
+Create a private `.env` file with a long random `BOT_TOKEN`. Set `TZ` if you want a time zone other than Asia/Tehran.
+
+```bash
+# For a fresh checkout without a .env file
+(umask 077 && test ! -e .env && echo "BOT_TOKEN=$(openssl rand -hex 32)" > .env)
+docker compose up -d --build
+docker compose logs -f dashboard
+```
+
+The service restarts unless stopped. Docker publishes only 127.0.0.1:3789. For a remote server use an SSH tunnel, for example `ssh -L 3789:127.0.0.1:3789 user@server`. Enter the token in the dashboard. The browser keeps it in memory. All API requests require the `x-bot-token` header when a token is configured. A non-loopback server bind requires a token.
+
+The named volume at `/data` holds the config, private browser profile, CSV and delivery state. Keep it private and backed up. The container runs headless and has its own session. For an interactive login on a Linux host with a trusted X11 desktop, stop the service and use the same volume. Run these commands from the graphical session. The container needs permission to read the X authority file.
+
+```bash
+docker compose stop dashboard
+docker compose run --rm --user 0:0 -e DISPLAY -e XAUTHORITY=/tmp/auth \
+  -v /tmp/.X11-unix:/tmp/.X11-unix:ro -v "${XAUTHORITY:-$HOME/.Xauthority}:/tmp/auth:ro" \
+  dashboard sh -c 'cp /tmp/auth /tmp/login-auth && chown pwuser /tmp/login-auth && runuser -u pwuser -- env XAUTHORITY=/tmp/login-auth node login.js'
+docker compose up -d
+```
+
+For a server without a graphical session, provision a private desktop first or use the local Node workflow. Never publish the browser profile or expose a desktop port. Use `docker compose down` without `--volumes` to preserve the data.
+
+## Tests
+
+```bash
+npm test
+# Run the complete browser test in isolation after building the image
+docker build -t linkedin-dm-test .
+docker run --rm --network none -e BROWSER_TEST=1 -v "$PWD/test:/app/test:ro" linkedin-dm-test node --test
+```
+
+The browser test uses a temporary data directory, simulated posts and profiles, and intercepted browser requests. It exercises token access, the dashboard, per-post delivery, dry runs, repeat runs and history filtering. No account is needed.
+
+## Delivery behavior
+
+Each active campaign loads comments, checks its own keywords and skips the author's slug and repeat commenters. Existing connections can receive the DM directly. If accepting incoming invitations is enabled, the worker can accept a request before sending. For outgoing requests it revisits matching profiles after the configured delay. By default it checks pending invitations at most once per hour for 21 days.
+
+When enabled, public replies use the global reply templates. Questions and longer comments can be left for manual responses. The private DM still goes out.
+
+## Configuration in `config.json`
 
 | Key | Purpose |
 |---|---|
+| `posts[].title` | Internal campaign label |
+| `posts[].dm` | Message template for this post. Omit to use the global templates. |
+| `autoRun` | Run periodically while the dashboard server is running |
 | `posts[].url` | Post URL (`···` then "Copy link to post") |
 | `posts[].keyword` | Keyword, or list of keywords (`["GUIDE", "interested"]`). `""` = every comment triggers a send |
 | `posts[].match` | `contains` (default: keyword anywhere), `word` (whole word), `exact` (the comment is just the keyword) |
@@ -129,14 +162,14 @@ sudo apt install -y xvfb          # virtual screen for Chrome
 
 ## Generated files
 
-- `state.json`: memory (who got what, who was invited). Delete it to start over.
+- `state.json`: memory (who got what, who was invited). It includes DM text and prevents repeat sends.
 - `leads.csv`: history (date, name, profile, status, comment).
 - `.browser-profile/`: your LinkedIn session. **Never share it.** (All three are in `.gitignore`.)
 
 ## Built-in safeguards
 
 - One DM per person and per post, even if they comment several times
-- Checks the conversation before sending, so a link is never sent twice
+- Checks visible conversation history for the same message or a legacy resource link
 - Random pauses, human-paced typing, daily quotas, active hours
 - Stops immediately if LinkedIn asks to log in again or shows a checkpoint
 
