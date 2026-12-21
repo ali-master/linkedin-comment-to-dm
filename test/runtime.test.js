@@ -48,6 +48,11 @@ test('two simultaneous dashboard edits cannot overwrite the same revision', asyn
     expect((await server.stdout.getReader().read()).done).toBe(false);
     const cfg = await (await fetch(endpoint, {headers})).json();
     expect(cfg.dryRun).toBe(true);
+    const campaign = { url: 'https://www.linkedin.com/posts/demo-activity-7390000000000000000', dm: 'Hi' };
+    const failed = await fetch(endpoint, { method:'PUT', headers,
+      body: JSON.stringify({ ...cfg, mySlug:'alice', autoRun:false, dryRun:true, posts:[campaign, campaign] }) });
+    expect(failed.status).toBe(400);
+    expect((await failed.json()).error).toBe('duplicate_post');
     const save = mySlug => fetch(endpoint, { method:'PUT', headers,
       body: JSON.stringify({ ...cfg, mySlug, autoRun:false, dryRun:true, posts:[] }) });
     const results = await Promise.all([save('alice'), save('bob')]);

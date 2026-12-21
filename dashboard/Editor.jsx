@@ -244,9 +244,10 @@ export default function Editor({ data, index, example, source, save, close, pend
               required
               id="url"
               dir="ltr"
-              placeholder="https://www.linkedin.com/posts/…"
+              placeholder="https://lnkd.in/p/…"
               {...field('url', model, update)}
             />
+            <small>لینک مستقیم پست یا لینک کوتاه lnkd.in</small>
           </label>
           <div>
             فیلتر ورودی

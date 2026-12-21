@@ -14,6 +14,54 @@ function isPostUrl(value) {
   }
 }
 
+// Public share links can use a different ID than the activity in the dashboard.
+async function resolvePostUrl(value, options, request) {
+  let url = URL.parse(value);
+  if (!url || url.protocol !== 'https:' || url.username || url.password || url.port) return null;
+  const short = url.hostname === 'lnkd.in' && /^\/(?:p\/)?[\w-]{4,80}\/?$/.test(url.pathname);
+  if (short) {
+    const response = await request(url.origin + url.pathname, options);
+    await response.body?.cancel();
+    if (![301, 302, 303, 307, 308].includes(response.status)) return null;
+    url = URL.parse(response.headers.get('location'));
+  }
+  // Never follow an arbitrary redirect or forward tracking parameters.
+  if (!url || !isPostUrl(url.href)) return null;
+  const alias = /(?:share|ugcPost)[:-]\d{19}/i.test(url.pathname);
+  if (!short && !alias) return value;
+  if (alias) {
+    const page = await request(url.origin + url.pathname, options);
+    if (!page.ok) {
+      await page.body?.cancel();
+      return null;
+    }
+    let canonical;
+    await new HTMLRewriter().on('link[rel="canonical"]', {
+      element(el) { canonical = el.getAttribute('href'); },
+    }).transform(page).text();
+    if (!isPostUrl(canonical)) return null;
+    url = new URL(canonical);
+  }
+  const id = url.pathname.match(/activity[:-](\d{19})(?!\d)/)?.[1];
+  return id ? 'https://www.linkedin.com/feed/update/urn:li:activity:' + id + '/' : null;
+}
+
+async function prepareCampaigns(posts, previous, request = fetch) {
+  if (!Array.isArray(posts)) return 'invalid_posts';
+  const saved = new Set(previous.map(p => p.url));
+  const options = { redirect: 'manual', signal: AbortSignal.timeout(7000) };
+  for (const post of posts) {
+    if (typeof post?.url !== 'string') return 'invalid_post_url';
+    if (saved.has(post.url)) continue;
+    const url = URL.parse(post.url);
+    if (!isPostUrl(post.url) && url?.hostname !== 'lnkd.in') return 'invalid_post_url';
+    const resolved = await resolvePostUrl(post.url, options, request).catch(() => null);
+    if (!resolved) return 'unresolved_post_url';
+    post.url = resolved;
+  }
+  return postsError(posts);
+}
+
 function isResourceUrl(value) {
   try {
     const url = new URL(value);
@@ -41,20 +89,26 @@ function validAction(a, fallback) {
     (a.attachment == null || validFile(a.attachment));
 }
 
-function validPosts(posts) {
-  if (!Array.isArray(posts)) return false;
+function postsError(posts) {
+  if (!Array.isArray(posts)) return 'invalid_posts';
   const seen = new Set();
-  return posts.every(p => {
-    if (!p || typeof p.url !== 'string' || !isPostUrl(p.url)) return false;
+  for (const p of posts) {
+    if (typeof p?.url !== 'string' || !isPostUrl(p.url)) return 'invalid_post_url';
     const key = postKeyOf(p.url);
-    if (seen.has(key)) return false;
+    if (seen.has(key)) return 'duplicate_post';
     seen.add(key);
-    return [undefined, 'draft', 'auto'].includes(p.mode) &&
+    const valid = [undefined, 'draft', 'auto'].includes(p.mode) &&
       (p.active === undefined || typeof p.active === 'boolean') &&
       (p.title === undefined || (typeof p.title === 'string' && p.title.length <= 120)) &&
       validAction(p, true) && (p.rules === undefined || Array.isArray(p.rules) &&
         p.rules.length <= 30 && p.rules.every(rule => validAction(rule, false)));
-  });
+    if (!valid) return 'invalid_posts';
+  }
+  return null;
+}
+
+function validPosts(posts) {
+  return !postsError(posts);
 }
 
 function matchesKeyword(post, text) {
@@ -67,4 +121,4 @@ function directMessage(post, messages, firstName, newlyConnected) {
   return plan.text;
 }
 
-export { postKeyOf, validPosts, matchesKeyword, directMessage, fill, compile };
+export { postKeyOf, prepareCampaigns, validPosts, matchesKeyword, directMessage, fill, compile };

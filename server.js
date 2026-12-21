@@ -5,7 +5,7 @@ import * as activity from './activity.js';
 import { upload, maxBytes } from './media.js';
 import { runOnce, prepareDraft } from './bot.js';
 import { configPath, leadsPath, loadConfig, loadState, writeJson, revision } from './storage.js';
-import { validPosts, postKeyOf } from './campaigns.js';
+import { prepareCampaigns, validPosts, postKeyOf } from './campaigns.js';
 
 const PORT = Number(Bun.env.PORT) || 3789;
 const HOST = Bun.env.HOST || '127.0.0.1';
@@ -245,7 +245,6 @@ async function change(route, body, cfg) {
     }
     return send(200, { ok: true });
   }
-  if (body.posts !== undefined && !validPosts(body.posts)) return send(400, { error: 'invalid_posts' });
   if (route === '/api/dashboard') {
     const flags = ['autoRun', 'dryRun', 'replyToComments', 'acceptIncomingInvites'];
     if (!Array.isArray(body.posts) || flags.some(k => typeof body[k] !== 'boolean') ||
@@ -262,12 +261,15 @@ async function change(route, body, cfg) {
       }
       cfg.pollSeconds = body.pollSeconds;
     }
+    const error = await prepareCampaigns(body.posts, cfg.posts);
+    if (error) return send(400, { error });
     for (const key of [...flags, 'posts', 'mySlug']) cfg[key] = body[key];
     await writeJson(configPath, cfg);
     queue.prune(cfg.posts);
     schedule(cfg);
     return send(200, await dashboard());
   }
+  if (body.posts !== undefined && !validPosts(body.posts)) return send(400, { error: 'invalid_posts' });
   if (body.posts?.some(p => p.mode === 'auto')) {
     const approved = cfg.posts.filter(p => p.mode === 'auto' && p.active !== false);
     if (body.posts.some(p => p.mode === 'auto' && !approved.some(a => revision(a) === revision(p)))) {
