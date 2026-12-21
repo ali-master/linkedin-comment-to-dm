@@ -217,20 +217,28 @@ test.skipIf(!Bun.env.BROWSER_TEST)('offline dashboard and delivery across campai
         null, prefix + '0', prefix + '1', prefix + '0', null,
       ]);
     }
+    await flat.setContent('<article class="comments-comment-item"><p class="update-components-text">' +
+      '<a href="https://www.linkedin.com/in/mentioned/">Mentioned</a> thanks</p></article>');
+    expect((await extractComments(flat))[0].slug).toBeNull();
     await flat.close();
     const postId = '7473339094333464576';
     const address = '/analytics/post-summary/urn:li:activity:' + postId + '/';
     await account.route('**/*', route => {
       const profile = route.request().url().includes('recent-activity');
-      const card = '<article class="comments-comment-item" data-id="a"><a href="/in/sara/">Sara</a><p class="update-components-text">Hello</p></article>';
+      const card = '<article class="comments-comment-item" data-id="a"><a href="/in/sara/">Sara</a>' +
+        '<p class="update-components-text">👋 Ali <a href="/in/ali/"><strong>Ali</strong></a><br>ممنونم بابت جزئیات' +
+        '<button aria-hidden="true" data-testid="expandable-text-button" onclick="setTimeout(() => this.replaceWith(&quot; ادامه‌ی نظر https://example.com/doc، ممنون&quot;), 80)">… more</button>' +
+        '</p><button onclick="this.parentElement.remove()">More</button></article>';
       const html = profile
-        ? '<main><div role="listitem"><p>Repost</p></div><div role="listitem"><span data-testid="expandable-text-box">Demo project</span>' +
+        ? '<main><div role="listitem"><p>Repost</p></div><div role="listitem"><span data-testid="expandable-text-box">Demo project ' +
+          '<a href="https://www.linkedin.com/safety/go/?url=https%3A%2F%2Fexample.org%2Fdetail%3Fa%3D1%26b%3D2">Resource</a>' +
+          '<button onclick="this.replaceWith(&quot; full description&quot;)">… voir plus</button></span>' +
           '<button><svg id="comment-feed-compact"></svg>2</button><button><svg id="praise-consumption-feed-compact"></svg>18</button>' +
           '<button><svg id="repost-feed-compact"></svg>3</button><p>1,234 impressions</p><a href="' + address + '">Analytics</a></div></main>'
         : card + '<button onclick="this.nextElementSibling.firstChild.className=&quot;comments-comment-item&quot;;this.remove()">See previous replies</button>' +
-          '<section><article class="waiting" data-id="b" data-parent-id="a"><a href="/in/me/"><p>Me</p></a>' +
+          '<section><article class="waiting" data-id="b" data-parent-id="a"><a href="/in/me/"></a><a href="/in/me/"><p>Me</p></a>' +
           '<p class="update-components-text">Thanks</p></article></section>';
-      return route.fulfill({ contentType: 'text/html', body: html });
+      return route.fulfill({ contentType: 'text/html; charset=utf-8', body: html });
     });
     const progress = { failed: 0, done: 0 };
     await syncActivity(account, 'me', false, progress);
@@ -253,6 +261,16 @@ test.skipIf(!Bun.env.BROWSER_TEST)('offline dashboard and delivery across campai
     await ui.waitForSelector('.commentLine');
     expect(await ui.locator('.commentLine').count()).toBe(2);
     expect(await ui.locator('.replies .commentLine').count()).toBe(1);
+    expect(await ui.locator('.replies .commentLine b').innerText()).toBe('Me');
+    expect(await ui.locator('.postContent').innerText()).toBe('Demo project Resource full description');
+    expect(await ui.locator('.postContent a').getAttribute('href')).toBe('https://example.org/detail?a=1&b=2');
+    expect(await ui.locator('.postLine a').getAttribute('href')).toBe('https://example.org/detail?a=1&b=2');
+    const body = ui.locator('.commentLine p').first();
+    expect(await body.innerText()).toBe('👋 Ali Ali\nممنونم بابت جزئیات ادامه‌ی نظر https://example.com/doc، ممنون');
+    expect(await body.locator('a').allTextContents()).toEqual(['Ali', 'https://example.com/doc']);
+    expect(await body.locator('a').first().getAttribute('href')).toBe('https://www.linkedin.com/in/ali/');
+    expect(await body.locator('a').last().getAttribute('target')).toBe('_blank');
+    expect(await ui.locator('#discussion').evaluate(el => el.scrollWidth <= el.clientWidth)).toBeTruthy();
     await ui.click('.threadToggle');
     expect(await ui.locator('.commentLine').count()).toBe(1);
     await ui.click('.threadToggle');

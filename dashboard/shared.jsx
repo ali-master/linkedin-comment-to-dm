@@ -239,3 +239,28 @@ export function Metrics({ items }) {
     </div>
   );
 }
+
+// Offsets are measured in the original UTF-16 string, before any visual truncation.
+export function RichText({ text, links = [] }) {
+  const parts = [];
+  let cursor = 0;
+  for (const { start, end, href } of links) {
+    if (start < cursor || end <= start || end > text.length || !/^https?:\/\//i.test(href)) continue;
+    parts.push(text.slice(cursor, start));
+    parts.push(
+      <a
+        key={start}
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        dir="auto"
+        className="relative text-indigo-700 dark:text-indigo-300 underline underline-offset-4 decoration-current/40 hover:decoration-current [unicode-bidi:isolate]"
+      >
+        {text.slice(start, end)}
+      </a>,
+    );
+    cursor = end;
+  }
+  parts.push(text.slice(cursor));
+  return parts;
+}

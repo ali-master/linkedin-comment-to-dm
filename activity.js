@@ -1,8 +1,33 @@
+import { LinkifyIt } from 'linkify-it';
+import { readRows } from './linkedin-content.js';
 import { database } from './queue.js';
 import { SEL, extractComments } from './bot.js';
 
 const analytics = 'main a[href*="/analytics/post-summary/"]';
 const limit = 12;
+
+const linkify = new LinkifyIt({ fuzzyLink: true, fuzzyEmail: false });
+
+function linksFor({ text, links = [] }) {
+  const ranges = [];
+  for (const { start, end, href } of links) {
+    if (start >= end) continue;
+    let url = URL.parse(href);
+    if (url && /(^|\.)linkedin\.com$/i.test(url.hostname) && /^\/(?:safety\/go|redir\/redirect)\/?$/.test(url.pathname)) {
+      url = URL.parse(url.searchParams.get('url'));
+    }
+    if (url && ['https:', 'http:'].includes(url.protocol)) ranges.push({ start, end, href: url.href });
+  }
+  // Prefer the actual anchor destination when its label is itself a short URL.
+  for (const hit of linkify.match((text || '').replace(/[،؛؟]/g, ' ')) || []) {
+    if (links.some(link => hit.index < link.end && hit.lastIndex > link.start)) continue;
+    const url = URL.parse(hit.schema ? hit.url : 'https://' + hit.raw);
+    if (url && ['https:', 'http:'].includes(url.protocol)) {
+      ranges.push({ start: hit.index, end: hit.lastIndex, href: url.href });
+    }
+  }
+  return ranges.sort((a, b) => a.start - b.start);
+}
 
 let initialized = false;
 function tables() {
@@ -11,9 +36,9 @@ function tables() {
   db.exec('CREATE TABLE IF NOT EXISTS activity (owner TEXT, id TEXT, details TEXT, synced INTEGER, PRIMARY KEY(owner,id));' +
     'CREATE TABLE IF NOT EXISTS comments (owner TEXT, post TEXT, uid TEXT, name TEXT, slug TEXT, body TEXT, PRIMARY KEY(owner,post,uid));' +
     'CREATE INDEX IF NOT EXISTS by_author ON comments(owner,slug)');
-  if (!db.query('PRAGMA table_info(comments)').all().some(column => column.name === 'parent_uid')) {
-    db.exec('ALTER TABLE comments ADD COLUMN parent_uid TEXT');
-  }
+  const columns = db.query('PRAGMA table_info(comments)').all().map(column => column.name);
+  if (!columns.includes('parent_uid')) db.exec('ALTER TABLE comments ADD COLUMN parent_uid TEXT');
+  if (!columns.includes('links')) db.exec('ALTER TABLE comments ADD COLUMN links TEXT');
   initialized = true;
   return db;
 }
@@ -28,15 +53,15 @@ function report(owner) {
 }
 
 function listComments(owner, id, offset) {
-  const rows = tables().query('SELECT uid AS id,parent_uid AS parentId,name,slug,body FROM comments WHERE owner=? AND post=? ORDER BY rowid LIMIT 50 OFFSET ?')
+  const rows = tables().query('SELECT uid AS id,parent_uid AS parentId,name,slug,body,links FROM comments WHERE owner=? AND post=? ORDER BY rowid LIMIT 50 OFFSET ?')
     .all(owner, id, offset);
-  return rows.map(row => ({ ...row, mine: row.slug === owner }));
+  return rows.map(row => ({ ...row, links: row.links ? JSON.parse(row.links) : [], mine: row.slug === owner }));
 }
 
 function savePost(owner, post, items) {
   const db = tables();
-  const insert = db.query('INSERT INTO comments(owner,post,uid,name,slug,body,parent_uid) VALUES(?,?,?,?,?,?,?) ' +
-    'ON CONFLICT(owner,post,uid) DO UPDATE SET name=excluded.name,slug=excluded.slug,body=excluded.body,' +
+  const insert = db.query('INSERT INTO comments(owner,post,uid,name,slug,body,parent_uid,links) VALUES(?,?,?,?,?,?,?,?) ' +
+    'ON CONFLICT(owner,post,uid) DO UPDATE SET name=excluded.name,slug=excluded.slug,body=excluded.body,links=excluded.links,' +
     'parent_uid=COALESCE(excluded.parent_uid,comments.parent_uid)');
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -44,12 +69,12 @@ function savePost(owner, post, items) {
     // Keep previously seen comments when LinkedIn returns a truncated page.
     if (!partial) db.query('DELETE FROM comments WHERE owner=? AND post=?').run(owner, post.id);
     for (const c of items) {
-      insert.run(owner, post.id, c.id || JSON.stringify([c.slug, c.text]), c.name, c.slug, c.text, c.parentId || null);
+      insert.run(owner, post.id, c.id || JSON.stringify([c.slug, c.text]), c.name, c.slug, c.text, c.parentId || null, JSON.stringify(linksFor(c)));
     }
     const counts = db.query('SELECT count(*) AS loaded,count(*) FILTER (WHERE slug=owner) AS mine FROM comments WHERE owner=? AND post=?')
       .get(owner, post.id);
     db.query('INSERT OR REPLACE INTO activity VALUES(?,?,?,?)')
-      .run(owner, post.id, JSON.stringify({ ...post, ...counts, partial }), Date.now());
+      .run(owner, post.id, JSON.stringify({ ...post, links: linksFor(post), ...counts, partial }), Date.now());
     db.exec('COMMIT');
   } catch (e) {
     db.exec('ROLLBACK');
@@ -58,29 +83,7 @@ function savePost(owner, post, items) {
 }
 
 async function cards(page) {
-  return page.locator(analytics).evaluateAll(anchors => {
-    const results = [];
-    for (const anchor of anchors) {
-      const row = anchor.closest('[role="listitem"],article,[data-urn*="activity:"]');
-      const id = decodeURIComponent(anchor.pathname).match(/activity:(\d{19})/)?.[1];
-      if (!id || !row || results.some(p => p.id === id)) continue;
-      const body = row.querySelector('[data-testid="expandable-text-box"],.update-components-text');
-      const metric = icon => {
-        const symbol = row.querySelector('svg[id^="' + icon + '"]') ||
-          (icon === 'thumbs-up-' && row.querySelector('svg[id*="-consumption-feed-compact"]'));
-        const control = symbol && symbol.closest('button,[role="button"]');
-        if (!control) return null;
-        const value = control.innerText.trim().split('\n')[0].replace(/[,\s\u202f]/g, '');
-        return /^\d*$/.test(value) ? Number(value) : null;
-      };
-      const views = row.innerText.match(/([\d,.\u202f ]+)\s+impressions?\b/i)?.[1];
-      const text = body?.innerText.replace(/…\s*(more|voir plus)\s*$/i, '').trim() || '';
-      results.push({ id, url: 'https://www.linkedin.com/feed/update/urn:li:activity:' + id + '/',
-        text, impressions: views ? Number(views.replace(/\D/g, '')) : null,
-        reactions: metric('thumbs-up-'), total: metric('comment-'), reposts: metric('repost-') });
-    }
-    return results;
-  });
+  return page.locator(analytics).evaluateAll(readRows, { posts: true });
 }
 
 function checkSession(page) {
@@ -93,7 +96,7 @@ async function discover(page, owner, older) {
   await page.locator(analytics).first().waitFor({ state: 'attached', timeout: 12000 }).catch(() => {});
   checkSession(page);
   if (decodeURIComponent(new URL(page.url()).pathname.split('/')[2]) !== owner) throw new Error('wrong_profile');
-  const seen = new Set(older ? report(owner).posts.map(post => post.id) : []);
+  const seen = new Set(older ? report(owner).posts.filter(post => post.links).map(post => post.id) : []);
   const posts = new Map();
   const feed = page.locator('main [role="listitem"],main article');
   for (let i = 0; i < (older ? 16 : 3); i++) {

@@ -16,6 +16,7 @@ import {
   Button,
   Select,
   Badge,
+  RichText,
   Switch,
   api,
   Card,
@@ -156,7 +157,7 @@ function Comment({ node, depth = 0 }) {
             {!node.match && <small>برای نمایش زمینه</small>}
           </div>
           <p dir="auto" className="whitespace-pre-line wrap-anywhere">
-            {node.body}
+            <RichText text={node.body} links={node.links} />
           </p>
           {node.children.length > 0 && (
             <Button className="threadToggle" aria-expanded={!closed} onClick={() => collapse(!closed)}>
@@ -205,8 +206,8 @@ function Discussion({ post, owner, close, campaign, existing }) {
   const { roots, count } = threads(comments, search, only, limit);
   return (
     <Modal title="گفت‌وگوهای پست" id="discussion" close={close}>
-      <p dir="auto" className="whitespace-pre-line max-h-36 overflow-auto wrap-anywhere">
-        {post.text}
+      <p dir="auto" className="postContent whitespace-pre-line wrap-anywhere">
+        <RichText text={post.text} links={post.links} />
       </p>
       <div className="bar my-4">
         <a className="btn" target="_blank" rel="noreferrer" href={post.url}>

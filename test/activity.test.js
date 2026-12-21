@@ -24,3 +24,15 @@ test('activity refresh preserves partial discussions and replaces complete snaps
   expect(report('me').posts[0].partial).toBe(false);
   expect(listComments('me', post.id, 0).length).toBe(1);
 });
+
+test('store only web destinations and keep positions correct around Persian punctuation', () => {
+  const post = { id: '7473339094333464577', total: 1, text: 'مثال example.org، تست' };
+  const links = [
+    { start: 0, end: 3, href: 'javascript:alert(1)' },
+    { start: 4, end: 8, href: 'https://linkedin.com/safety/go/?url=data%3Atext%2Fhtml%2Ctest' },
+    { start: 9, end: 13, href: 'https://www.linkedin.com/company/acme/' },
+  ];
+  savePost('links', post, [{ id: 'link', name: 'Author', slug: 'reader', text: 'Bad Test Acme', links }]);
+  expect(listComments('links', post.id, 0)[0].links).toEqual([links[2]]);
+  expect(report('links').posts[0].links).toEqual([{ start: 5, end: 16, href: 'https://example.org/' }]);
+});
