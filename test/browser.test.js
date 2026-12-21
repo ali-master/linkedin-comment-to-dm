@@ -14,7 +14,7 @@ test('offline dashboard and delivery across campaigns', { skip: !process.env.BRO
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   process.env.DATA_DIR = dir;
   const { configPath, writeJson, loadConfig, loadState } = require('../storage');
-  const { runOnce } = require('../bot');
+  const { runOnce, getRelation } = require('../bot');
   writeJson(configPath, { ...loadConfig(), activeHours: [0, 24] });
   const base = 'http://127.0.0.1:13789';
   const server = spawn(process.execPath, ['server.js'], {
@@ -61,13 +61,18 @@ test('offline dashboard and delivery across campaigns', { skip: !process.env.BRO
   assert.ok(loadConfig().dryRun);
   const context = await browser.newContext({ serviceWorkers: 'block' });
   const page = await context.newPage();
+  await page.setContent('<main><section><a href="/" aria-label="Invite Sara to connect">Connect</a></section></main>');
+  assert.equal(await getRelation(page), 'not_connected');
   const messages = [];
   await page.exposeFunction('capture', text => messages.push(text));
   await context.route('**/*', route => {
     const url = new URL(route.request().url());
     const html = url.pathname.startsWith('/posts/') ?
-      '<article class="comments-comment-item"><a href="/in/sara/">Sara Test</a><p class="update-components-text">' +
-      (url.pathname.endsWith('1') ? 'لينك' : 'Guide') + '</p></article>' :
+      (url.pathname.endsWith('1')
+        ? '<article class="comments-comment-item"><a href="/in/sara/">Sara Test</a><p class="update-components-text">لينك</p></article>'
+        : '<div componentkey="CommentComponentReference_urn:li:comment:(activity:123,456)">' +
+          '<a href="/in/sara/"></a><a href="/in/sara/"><p><span><span aria-hidden="true">Sara Test • 1st</span></span></p></a>' +
+          '<span data-testid="expandable-text-box">Guide</span></div>') :
       '<main><section><span class="dist-value">1st</span><button>Message</button></section></main>' +
       '<div class="msg-s-message-list">History</div><div contenteditable="true" class="msg-form__contenteditable"></div>' +
       '<button class="msg-form__send-button" onclick="capture(document.querySelector(\'[contenteditable]\').innerText)">Send</button>';

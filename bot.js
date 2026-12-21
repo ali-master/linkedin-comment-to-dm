@@ -75,9 +75,9 @@ async function humanType(page, text) {
 // ---------------------------------------------------------------- selectors
 // LinkedIn change régulièrement son HTML : tout est regroupé ici pour corriger vite.
 const SEL = {
-  comment: 'article.comments-comment-entity, article.comments-comment-item, article[data-id^="urn:li:comment"]',
-  commentName: '.comments-comment-meta__description-title, .comments-post-meta__name-text, .comments-comment-item__post-meta .hoverable-link-text',
-  commentText: '.comments-comment-item__main-content, .comments-comment-entity__content, .update-components-text',
+  comment: 'article.comments-comment-entity, article.comments-comment-item, article[data-id^="urn:li:comment"], [componentkey^="CommentComponentReference_urn:li:comment:"]',
+  commentName: '.comments-comment-meta__description-title, .comments-post-meta__name-text, .comments-comment-item__post-meta .hoverable-link-text, a[href*="/in/"] p > span > span[aria-hidden="true"]',
+  commentText: '.comments-comment-item__main-content, .comments-comment-entity__content, .update-components-text, [data-testid="expandable-text-box"]',
   loadMore: /load more comments|charger plus de commentaires|afficher plus de commentaires|voir plus de commentaires|more comments/i,
   replyButton: /^(reply|répondre)/i,
   replySubmit: 'button.comments-comment-box__submit-button, button.comments-comment-box__submit-button--cr',
@@ -200,7 +200,8 @@ async function getRelation(page) {
   const btn = (re) => top.getByRole('button', { name: re }).first();
   if (await isVisible(btn(SEL.pending))) return 'pending';
   if (await isVisible(btn(SEL.accept))) return 'incoming';
-  if (await isVisible(btn(SEL.connect))) return 'not_connected';
+  const connectLink = top.getByRole('link', { name: SEL.connect }).first();
+  if (await isVisible(btn(SEL.connect)) || await isVisible(connectLink)) return 'not_connected';
   const dist = (await top.locator(SEL.distance).first().innerText().catch(() => '')).trim();
   if (/^(1st|1er)/i.test(dist)) return 'connected';
   const menu = await readMoreMenu(page, top);
