@@ -19,3 +19,5 @@ data/
 
 media/
 campaigns.sqlite*
+
+dist/

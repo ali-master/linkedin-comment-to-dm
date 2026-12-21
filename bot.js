@@ -128,7 +128,7 @@ async function extractComments(page) {
     const a = el.querySelector('a[href*="/in/"]');
     const href = a ? a.href : '';
     const m = href.match(/\/in\/([^/?#]+)/);
-    const nameEl = el.querySelector(s.commentName);
+    const nameEl = el.querySelector(s.commentName) || el.querySelector('a[href*="/in/"] p');
     const textEl = el.querySelector(s.commentText);
     const rawName = (nameEl ? nameEl.innerText : (a ? a.innerText : '')) || '';
     const name = rawName.split('\n').map((x) => x.trim()).filter(Boolean)[0] || '';

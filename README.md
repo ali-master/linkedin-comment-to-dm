@@ -26,6 +26,18 @@ Open [the dashboard](http://127.0.0.1:3789). You can create and edit campaigns w
 
 The history tab filters by post. The displayed DM is the text recorded at send time. Legacy CSV entries may lack message bodies. Counts reflect actions taken by the browser, not delivery receipts. The server rejects edits during runs and stale saves from other tabs.
 
+## Reports and post discovery
+
+The React dashboard uses Tailwind CSS, TanStack Query for fetching and refreshing data, and TanStack Table for searching, sorting and paging through posts. Vite builds the dashboard before `npm run server` and `npm test`. Use `npm run build` before starting `node server.js` directly. Docker builds the same assets in a separate stage. The [Cult UI](https://www.cult-ui.com/docs/components) Halo controls and analytics chart are bundled locally under the [MIT license](dashboard/ui/LICENSE). The chart uses Persian dates and numbers.
+
+After signing in, set your LinkedIn profile slug. The reports tab reads your recent activity and identifies posts with owner analytics links. Automatic refresh is enabled by default while the dashboard is visible. It checks for stale data approximately every 15 minutes. Disable it in the reports tab for manual refresh. Each scan reads up to 12 posts. Use the older-posts button to look further back. Older snapshots can be stale and the list is not a full account export.
+
+- Compare recent posts by impressions, reactions, comments or reposts. Select a bar or a post to search its discussion, hide your own comments, or start a Draft Only campaign. Reading a post does not enroll anyone or run a campaign.
+- The interaction breakdown includes loaded comments and replies, including yours. The audience metrics exclude your own profile. The dashboard marks incomplete reads and keeps previous comments until it obtains a complete snapshot.
+- History shows daily DMs or invitations for the last 7, 30 or 90 days in the browser's time zone. The post filter also applies to the complete history below the chart. Drafts and simulations are excluded from sends.
+
+Posts, commenter names, profile identifiers and comment text are stored locally in `campaigns.sqlite` under the profile slug. Keep this database, its sidecar files and backups private. The reader depends on the LinkedIn page layout and the active browser session. Refreshing activity is independent of the delivery scheduler and can access LinkedIn even with the send lock on.
+
 ## Campaign studio
 
 Open the two-rule example on the empty dashboard to try the decision builder without connecting to LinkedIn. The input filter decides which comments to consider. With all comments selected, every comment can reach a branch. Add and reorder conditions, then type a sample comment in the simulator. The first matching condition wins. The final card is the fallback. Each card owns its text, resource link, attachment, public reply and reaction.

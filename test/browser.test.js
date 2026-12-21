@@ -36,11 +36,14 @@ test('offline dashboard and delivery across campaigns', { skip: !process.env.BRO
   const clip = await video.json();
   assert.match(clip.id, /\.mp4$/);
   assert.equal((await upload('fake.png', 'not an image')).status, 400);
+  assert.equal((await fetch(base + '/api/activity')).status, 401);
+  assert.equal((await fetch(base + '/api/comments?post=7473339094333464576')).status, 401);
   const browser = await chromium.launch({ executablePath: process.env.TEST_CHROME || undefined });
   t.after(() => browser.close());
   const ui = await browser.newPage();
   ui.setDefaultTimeout(5000);
-  ui.on('pageerror', error => console.error(error));
+  const errors = [];
+  ui.on('pageerror', error => errors.push(error.message));
   await ui.goto(base);
   await ui.fill('#token', 'fixture');
   await ui.click('#login button');
@@ -51,6 +54,8 @@ test('offline dashboard and delivery across campaigns', { skip: !process.env.BRO
   await screenshot('home');
   await ui.click('.welcome button');
   await ui.setViewportSize({ width: 1440, height: 1000 });
+  await ui.waitForSelector('#preview');
+  await ui.evaluate(() => document.fonts.ready);
   await screenshot('studio');
   await ui.setViewportSize({ width: 375, height: 812 });
   await screenshot("studio-mobile");
@@ -82,7 +87,7 @@ test('offline dashboard and delivery across campaigns', { skip: !process.env.BRO
     await ui.fill('#dm', 'سلام {firstName}\n' + title);
     assert.ok((await ui.innerText('#preview')).includes('سارا'));
     if (id === 2) await screenshot('form');
-    await ui.click('#postForm .primary');
+    await ui.click('#postForm #savePost');
     await ui.waitForSelector('#editor', { state: 'hidden' });
   }
   await ui.click('#list .row:first-child button.pill');
@@ -94,7 +99,7 @@ test('offline dashboard and delivery across campaigns', { skip: !process.env.BRO
   await ui.check('#autoRun');
   await ui.selectOption('#poll', '60');
   await ui.selectOption('#gap', '30');
-  await ui.click('#prefsForm .primary');
+  await ui.click('#prefsForm button[type=submit]');
   await ui.waitForSelector('#preferences', { state: 'hidden' });
   assert.equal(loadConfig().autoRun, true);
   assert.equal(loadConfig().pollSeconds, 60);
@@ -184,9 +189,81 @@ test('offline dashboard and delivery across campaigns', { skip: !process.env.BRO
   await screenshot('list');
   await ui.click('#log');
   assert.equal(await ui.locator('#history .msg').count(), 2);
+  assert.equal(await ui.innerText('#trendTotal'), '۲');
+  await ui.selectOption('#range','7');
+  await ui.waitForSelector('[data-slot=analytics-line-chart-svg]');
   await ui.selectOption('#filter', { index: 1 });
+  assert.equal(await ui.innerText('#trendTotal'), '۱');
   assert.equal(await ui.locator('#history .msg').innerText(), messages[0]);
   await ui.setViewportSize({ width: 375, height: 812 });
   assert.ok(await ui.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await screenshot('mobile');
+
+  const { syncActivity, report } = require('../activity');
+  const account = await browser.newContext({ serviceWorkers: 'block' });
+  const postId = '7473339094333464576';
+  const address = '/analytics/post-summary/urn:li:activity:' + postId + '/';
+  await account.route('**/*', route => {
+    const profile = route.request().url().includes('recent-activity');
+    const card = '<article class="comments-comment-item" data-id="a"><a href="/in/sara/">Sara</a><p class="update-components-text">Hello</p></article>';
+    const html = profile
+      ? '<main><div role="listitem"><p>Repost</p></div><div role="listitem"><span data-testid="expandable-text-box">Demo project</span>' +
+        '<button><svg id="comment-feed-compact"></svg>2</button><button><svg id="praise-consumption-feed-compact"></svg>18</button>' +
+        '<button><svg id="repost-feed-compact"></svg>3</button><p>1,234 impressions</p><a href="' + address + '">Analytics</a></div></main>'
+      : card + '<button onclick="this.nextElementSibling.firstChild.className=&quot;comments-comment-item&quot;;this.remove()">See previous replies</button>' +
+        '<section><article class="waiting" data-id="b"><a href="/in/me/"><p>Me</p></a>' +
+        '<p class="update-components-text">Thanks</p></article></section>';
+    return route.fulfill({ contentType: 'text/html', body: html });
+  });
+  const progress = { failed: 0, done: 0 };
+  await syncActivity(account, 'me', false, progress);
+  assert.equal(progress.done, 1);
+  assert.equal(progress.failed, 0);
+  assert.equal(report('me').posts[0].reactions, 18);
+  assert.equal(report('me').posts[0].loaded, 2);
+  assert.equal(report('me').posts[0].mine, 1);
+  assert.equal(report('me').unique, 1);
+  assert.equal(report('other').posts.length, 0);
+  writeJson(configPath, { ...loadConfig(), mySlug: 'me', autoRun: false, dryRun: true });
+  await ui.click('#refresh');
+  await ui.waitForSelector('.postLabel');
+  assert.equal(await ui.innerText('#views'), '۱٬۲۳۴');
+  assert.equal(await ui.innerText('#interactions'), '۲۳');
+  assert.ok(await ui.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await ui.selectOption('#metric', 'loaded');
+  assert.match(await ui.locator('#postChart button').getAttribute('aria-label'), /کامنت و پاسخ ۲/);
+  await ui.click('.openComments');
+  await ui.waitForSelector('.commentLine');
+  assert.equal(await ui.locator('.commentLine').count(), 2);
+  await ui.check('#excludeMe');
+  assert.equal(await ui.locator('.commentLine').count(), 1);
+  await ui.click('#usePost');
+  assert.ok((await ui.inputValue('#url')).includes(postId));
+  assert.ok(await ui.isChecked('#draft'));
+  assert.equal(loadConfig().posts.length, 2);
+  await ui.click('#editor .close');
+  await ui.fill('#postSearch', 'no matching post');
+  assert.equal(await ui.locator('.postLine').count(), 0);
+  await ui.fill('#postSearch', '');
+  await ui.click('#postChart button');
+  await ui.waitForSelector('.commentLine');
+  await ui.fill('#commentSearch', 'Sara');
+  assert.equal(await ui.locator('.commentLine').count(), 1);
+  await ui.click('#discussion .close');
+  const scans = [];
+  await ui.route('**/api/activity/sync', route => {
+    scans.push(route.request().postDataJSON().older);
+    return route.fulfill({ json: { running: true } });
+  });
+  await ui.route('**/api/activity', route => route.fulfill({
+    json: { ...report('me'), posts: report('me').posts.map(p => ({ ...p, synced: 1 })), sync: {} },
+  }));
+  await ui.uncheck('#autoSync');
+  await Promise.all([ui.waitForResponse('**/api/activity'), ui.click('#refresh')]);
+  assert.deepEqual(scans, []);
+  await Promise.all([ui.waitForResponse('**/api/activity/sync'), ui.check('#autoSync')]);
+  await Promise.all([ui.waitForResponse('**/api/activity/sync'), ui.click('#older')]);
+  assert.deepEqual(scans, [false, true]);
+  assert.deepEqual(errors, []);
+  await account.close();
 });

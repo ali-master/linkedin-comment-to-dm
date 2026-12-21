@@ -1,0 +1,152 @@
+import { useEffect, useRef } from 'react';
+import { X } from 'lucide-react';
+import { HaloButton } from './ui/halo-button';
+import { HaloCard } from './ui/halo-card';
+import { HaloInput, HaloTextarea } from './ui/halo-input';
+import { HaloTabs, HaloTabsList, HaloTabsTrigger, HaloTabsIndicator } from './ui/halo-tabs';
+
+export { HaloInput as Input, HaloTextarea as Area };
+export const number = (n) => n.toLocaleString('fa-IR');
+export const date = (value) =>
+  new Date(value).toLocaleString('fa-IR', { dateStyle: 'short', timeStyle: 'short' });
+export const flags = ['autoRun', 'dryRun', 'replyToComments', 'acceptIncomingInvites'];
+export const reactions = {
+  '': ['ـ', 'بدون واکنش'],
+  like: ['👍', 'پسندیدن'],
+  celebrate: ['👏', 'تبریک'],
+  support: ['🫶', 'حمایت'],
+  love: ['❤️', 'علاقه'],
+  insightful: ['💡', 'آموزنده'],
+  funny: ['😄', 'بامزه'],
+};
+let token = '';
+export function auth(value) {
+  token = value;
+}
+const errors = {
+  invalid_token: 'توکن معتبر نیست.',
+  invalid_posts: 'لینک پست، متن و لینک منبع را بررسی کنید. پست تکراری مجاز نیست.',
+  invalid_settings: 'برای اجرای واقعی شناسه پروفایل خود را وارد کنید.',
+  stale_config: 'تنظیمات تغییر کرده است. صفحه را به‌روزرسانی کنید.',
+  already_running: 'اجرای قبلی هنوز تمام نشده است.',
+  session_expired: 'ابتدا با npm run login وارد لینکدین شوید.',
+  server_error: 'اجرا ناموفق بود. گزارش سرور را بررسی کنید.',
+};
+
+const composeErrors = {
+  existing_draft: 'پیش‌نویس قبلی دست‌نخورده باقی ماند.',
+  not_connected: 'اتصال درجه‌یک تأیید نشد.',
+  already_received: 'این پیام از قبل در چت وجود دارد.',
+  attachment_unavailable: 'این چت از نوع فایل انتخابی پشتیبانی نمی‌کند.',
+};
+const errorText = {
+  missing_slug: 'شناسه پروفایل را در تنظیمات اجرا وارد کنید.',
+  session_expired: 'نشست لینکدین منقضی شده. دوباره وارد شوید.',
+  wrong_profile: 'شناسه پروفایل با حساب بازشده هم‌خوانی ندارد.',
+  no_posts: 'پستی با آمار قابل دسترسی یافت نشد. شناسه و ورود به حساب را بررسی کنید.',
+  already_running: 'اجرای کمپین در جریان است. کمی بعد دوباره امتحان کنید.',
+  sync_failed: 'خواندن لینکدین کامل نشد. نشست مرورگر را بررسی کنید.',
+};
+export const problem = (e) =>
+  errors[e.message] ||
+  composeErrors[e.message] ||
+  errorText[e.message] ||
+  'عملیات کامل نشد. اتصال و تنظیمات را بررسی کنید.';
+export async function api(url, method = 'GET', body, signal) {
+  const res = await fetch(url, {
+    method,
+    signal,
+    headers: { 'x-bot-token': token, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const result = await res.json();
+  if (!res.ok) throw new Error(result.error);
+  return result;
+}
+
+export async function upload(file) {
+  const res = await fetch('/api/media', {
+    method: 'POST',
+    headers: { 'x-bot-token': token, 'x-file-name': encodeURIComponent(file.name) },
+    body: file,
+  });
+  if (!res.ok) throw new Error('upload');
+  return res.json();
+}
+
+export const Primary = (props) => (
+  <HaloButton type="button" className="primary" staggerLabel={false} {...props} />
+);
+export const Card = (props) => <HaloCard padding="none" interactive={false} translucent={false} {...props} />;
+export const Empty = ({ children }) => (
+  <div className="empty p-10 text-center text-slate-500">{children}</div>
+);
+
+export function Tabs({ tabs, value, onChange, label }) {
+  return (
+    <HaloTabs value={value} onValueChange={onChange}>
+      <HaloTabsList variant="pill" aria-label={label}>
+        {tabs.map(([id, text, Icon]) => (
+          <HaloTabsTrigger key={id} id={id} value={id}>
+            {Icon && <Icon size={17} />}
+            {text}
+          </HaloTabsTrigger>
+        ))}
+        <HaloTabsIndicator variant="pill" />
+      </HaloTabsList>
+    </HaloTabs>
+  );
+}
+
+export function Modal({ id, title, close, children, wide = false }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  return (
+    <dialog
+      id={id}
+      ref={ref}
+      aria-label={title}
+      className={wide ? 'w-6xl' : 'w-2xl'}
+      onCancel={(e) => {
+        e.preventDefault();
+        close?.();
+      }}
+    >
+      <div className="bar border-b pb-3 mb-5">
+        <h2>{title}</h2>
+        {close && (
+          <button className="close icon" onClick={close} aria-label="بستن">
+            <X size={18} />
+          </button>
+        )}
+      </div>
+      {children}
+    </dialog>
+  );
+}
+
+export function Metrics({ items }) {
+  return (
+    <div id="totals" className="grid gap-3 grid-cols-2 md:grid-cols-5">
+      {items.map(([id, label, n, Icon, color]) => (
+        <Card key={id} className="last:max-md:col-span-2">
+          <div className="p-4 space-y-3">
+            <div className="flex items-center gap-2 text-slate-600">
+              <span className={'p-2 rounded-xl ' + color}>
+                <Icon size={18} />
+              </span>
+              {label}
+            </div>
+            <strong id={id} className="block text-3xl font-semibold">
+              {n == null ? '—' : number(n)}
+            </strong>
+          </div>
+        </Card>
+      ))}
+    </div>
+  );
+}

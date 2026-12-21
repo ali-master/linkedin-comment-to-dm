@@ -102,4 +102,4 @@ function prune(posts) {
     if (versions.get(row.post) !== row.version) sql.prepare('DELETE FROM jobs WHERE post=?').run(row.post);
   }
 }
-module.exports = { count, ingest, pending, list, draft, complete, prune };
+module.exports = { database, count, ingest, pending, list, draft, complete, prune };

@@ -3,3 +3,5 @@
 !*.js
 !config.example.json
 !public/
+!dashboard/
+!vite.config.mjs

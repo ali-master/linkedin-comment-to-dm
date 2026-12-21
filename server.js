@@ -21,6 +21,7 @@ const fs = require('fs');
 const path = require('path');
 const { launch } = require('./browser');
 const queue = require('./queue');
+const activity = require('./activity');
 const { upload } = require('./media');
 const { runOnce, prepareDraft } = require('./bot');
 const { createHash } = require('node:crypto');
@@ -76,16 +77,47 @@ function parseCsv(text) {
 }
 
 const assets = new Map([
-  ['/', ['public/index.html', 'text/html; charset=utf-8']],
+  ['/', ['dist/index.html', 'text/html; charset=utf-8']],
   ['/rules.js', ['public/rules.js', 'text/javascript; charset=utf-8']],
-  ['/app.js', ['public/app.js', 'text/javascript; charset=utf-8']],
-  ['/style.css', ['public/style.css', 'text/css']],
   ['/font.woff2', ['node_modules/@fontsource-variable/vazirmatn/files/vazirmatn-arabic-wght-normal.woff2', 'font/woff2']],
 ]);
+const bundles = path.join(__dirname, 'dist/assets');
+if (fs.existsSync(bundles)) {
+  for (const name of fs.readdirSync(bundles)) {
+    if (/\.(css|js)$/.test(name)) {
+      assets.set('/assets/' + name, ['dist/assets/' + name, name.endsWith('.css') ? 'text/css' : 'text/javascript']);
+    }
+  }
+}
 const revision = cfg => createHash('sha256').update(JSON.stringify(cfg)).digest('hex');
 const leads = () => fs.existsSync(LEADS_PATH) ? parseCsv(fs.readFileSync(LEADS_PATH, 'utf8')) : [];
 let timer;
 let nextRun = null;
+let sync = { running: false };
+let reader;
+
+async function syncProfile(owner, older) {
+  sync = { owner, running: true, older, total: 0, done: 0, failed: 0 };
+  try {
+    if (!context) reader = await launch({ headless: true });
+    await activity.syncActivity(context || reader, owner, older, sync);
+  } catch (e) {
+    sync.error = ['session_expired', 'no_posts', 'wrong_profile'].includes(e.message) ? e.message : 'sync_failed';
+  } finally {
+    if (reader) await reader.close().catch(() => {});
+    reader = null;
+    sync.running = false;
+    sync.finished = Date.now();
+  }
+}
+
+function scheduledRun() {
+  if (sync.running) {
+    timer = setTimeout(scheduledRun, 5000);
+    return;
+  }
+  execute({}).catch(e => log('Scheduled run failed:', e.message));
+}
 
 function schedule() {
   clearTimeout(timer);
@@ -95,7 +127,7 @@ function schedule() {
   const [min, max] = cfg.watchIntervalMinutes || [12, 20];
   const delay = cfg.pollSeconds ? cfg.pollSeconds * 1000 : Math.max(1, Math.floor(min + Math.random() * (max - min + 1))) * 60000;
   nextRun = new Date(Date.now() + delay).toISOString();
-  timer = setTimeout(() => execute({}).catch(e => log('Scheduled run failed:', e.message)), delay);
+  timer = setTimeout(scheduledRun, delay);
 }
 
 async function execute(overrides, draft = null) {
@@ -145,7 +177,7 @@ function dashboard() {
 async function handle(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Content-Security-Policy', "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  res.setHeader('Content-Security-Policy', "default-src 'self'; style-src-attr 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   const route = req.url.split('?')[0];
   if (req.method === 'GET' && assets.has(route)) {
     const [file, type] = assets.get(route);
@@ -166,6 +198,26 @@ async function handle(req, res) {
     return send(res, 200, { ok: true, count: rows.length, leads: rows });
   }
   if (req.method === 'GET' && route === '/api/dashboard') return send(res, 200, dashboard());
+  if (route === '/api/activity' && req.method === 'GET') {
+    const { mySlug } = loadConfig();
+    return send(res, 200, { ...activity.report(mySlug), sync: sync.owner === mySlug ? sync : { running: false } });
+  }
+  if (route === '/api/comments' && req.method === 'GET') {
+    const params = new URL(req.url, 'http://localhost').searchParams;
+    const id = params.get('post');
+    const offset = Number(params.get('offset'));
+    if (!/^\d{19}$/.test(id) || !Number.isSafeInteger(offset) || offset < 0) return send(res, 400, { error: 'invalid_query' });
+    return send(res, 200, activity.listComments(loadConfig().mySlug || '', id, offset));
+  }
+  if (route === '/api/activity/sync' && req.method === 'POST') {
+    const body = await readBody(req);
+    const cfg = loadConfig();
+    if (body?.revision !== revision(cfg)) return send(res, 409, { error: 'stale_config' });
+    if (!cfg.mySlug) return send(res, 400, { error: 'missing_slug' });
+    if (busy) return send(res, 409, { error: 'already_running' });
+    if (!sync.running) void syncProfile(cfg.mySlug, body.older === true);
+    return send(res, 202, { running: true });
+  }
   if (req.method === 'POST' && route === '/api/media') {
     try { return send(res, 201, await upload(req)); }
     catch (e) { return send(res, 400, { error: e.message === 'invalid_size' ? 'invalid_size' : 'invalid_media' }); }
@@ -179,7 +231,7 @@ async function handle(req, res) {
   }
   if (req.method === 'POST' && route === '/api/compose') {
     const body = await readBody(req);
-    if (busy) return send(res, 409, { error: 'already_running' });
+    if (busy || sync.running) return send(res, 409, { error: 'already_running' });
     const cfg = loadConfig();
     if (body?.revision !== revision(cfg) || !Number.isSafeInteger(body.id)) return send(res, 409, { error: 'stale_config' });
     if (cfg.headless || process.env.HEADLESS === 'true') return send(res, 409, { error: 'headless' });
@@ -222,6 +274,7 @@ async function handle(req, res) {
     schedule();
     return send(res, 200, dashboard());
   }
+  if (sync.running) return send(res, 409, { error: 'already_running' });
   if (body.revision && body.revision !== revision(loadConfig())) return send(res, 409, { error: 'stale_config' });
   if (body.posts?.some(p => p.mode === 'auto')) {
     const approved = loadConfig().posts.filter(p => p.mode === 'auto' && p.active !== false);
@@ -247,6 +300,7 @@ server.listen(PORT, HOST, () => {
 async function stop() {
   clearTimeout(timer);
   server.close();
+  if (reader) await reader.close().catch(() => {});
   if (context) await context.close().catch(() => {});
   process.exit(0);
 }
