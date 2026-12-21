@@ -14,10 +14,27 @@ async function compose(page, sel, c, marker) {
   if (!text.trim()) throw new Error('empty_message');
   if (decodeURIComponent(new URL(page.url()).pathname).split('/')[2] !== c.slug) throw new Error('profile_mismatch');
   const msg = page.locator(sel.topCard).first().locator('button,a').filter({ hasText: sel.messageButton }).first();
-  await msg.click({ timeout: 6000 });
-  const chat = page.locator('.msg-convo-wrapper:visible, .msg-thread:visible').filter({
-    has: page.getByRole('heading', { name: c.name, exact: true }),
-  });
+  // LinkedIn's headless profile page can expose a compose link without opening an overlay.
+  const link = URL.parse(await msg.getAttribute('href'), page.url());
+  const recipient = link?.searchParams.get('recipient');
+  const direct = recipient && link.origin === 'https://www.linkedin.com' && link.pathname === '/messaging/compose/';
+  let chat;
+  if (direct) {
+    await page.goto(link.href, { waitUntil: 'domcontentloaded' });
+    chat = page.locator('.msg-compose-container:visible');
+    const names = chat.locator('.msg-connections-typeahead__added-recipients .artdeco-pill__text');
+    await names.first().waitFor({ timeout: 9000 });
+    const opened = new URL(page.url());
+    if (opened.origin !== link.origin || opened.searchParams.get('recipient') !== recipient ||
+        await names.count() !== 1 || clean(await names.innerText()) !== clean(c.name)) {
+      throw new Error('recipient_mismatch');
+    }
+  } else {
+    await msg.click({ timeout: 6000 });
+    chat = page.locator('.msg-convo-wrapper:visible, .msg-thread:visible').filter({
+      has: page.getByRole('heading', { name: c.name, exact: true }),
+    });
+  }
   const box = chat.locator(sel.msgBox).filter({ visible: true });
   await box.waitFor({ timeout: 9000 });
   const history = chat.locator(sel.msgHistory).last();
@@ -50,10 +67,13 @@ async function sendDM(page, sel, c, marker) {
   if (!composer) return 'already';
   const { chat, history, box, attachments } = composer;
   const send = chat.locator(sel.msgSend).filter({ visible: true });
-  await send.waitFor({ timeout: 7000 });
+  const enterHint = chat.locator('form.msg-form').getByText('Press Enter to Send', { exact: true });
+  const useEnter = !(await send.count()) && await enterHint.isVisible();
+  if (!useEnter) await send.waitFor({ timeout: 7000 });
   if (clean(await box.innerText()) !== clean(c.output.text) ||
       (c.output.attachment && !(await attachments.count()))) throw new Error('draft_mismatch');
-  await send.click({ timeout: 10000 });
+  if (useEnter) await box.press('Enter');
+  else await send.click({ timeout: 10000 });
   const confirmed = await history.evaluate((el, expected) => new Promise(resolve => {
     const check = () => {
       if (el.innerText.replace(/\s+/g, ' ').includes(expected)) finish(true);

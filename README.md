@@ -163,7 +163,7 @@ When enabled, generic public replies use the global reply templates. Questions a
 | `humanReply` | Comments that deserve a real answer: `onQuestion` (contains "?"), `minWords` (long comment). The DM still goes out, but no automatic public reply (`needs_human_reply` in the report) |
 | `maxProfileVisitsPerRun` | Max profiles visited per run |
 | `dailyMaxDMs` / `dailyMaxInvites` | Daily quotas |
-| `activeHours` | Active hours, e.g. `[8, 21]` |
+| `activeHours` | Local server hours, e.g. `[8, 21]`. Use `[0, 24]` for all hours. Daily limits still apply. |
 | `watchIntervalMinutes` | Random delay between runs (watch mode) |
 | `delayBetweenPeopleSeconds` | Random pause between two people |
 | `headless` | `true` = no browser window (servers). Default `false` |

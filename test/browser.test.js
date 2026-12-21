@@ -2,7 +2,7 @@ import './fixture.js';
 import { test, expect } from 'bun:test';
 import { chromium } from 'playwright';
 import { configPath, writeJson, loadConfig, loadState } from '../storage.js';
-import { extractComments, runOnce, getRelation, prepareDraft, SEL } from '../bot.js';
+import { loadAllComments, extractComments, runOnce, getRelation, prepareDraft, SEL } from '../bot.js';
 import * as actions from '../actions.js';
 import * as queue from '../queue.js';
 import { syncActivity, report } from '../activity.js';
@@ -126,6 +126,36 @@ test.skipIf(!Bun.env.BROWSER_TEST)('offline dashboard and delivery across campai
     await actions.react(page, SEL, reaction);
     expect(await page.locator('[aria-label=Celebrate]').allInnerTexts()).toEqual(['Celebrate', '123']);
     await expect(actions.react(page, SEL, { ...reaction, id: '' })).rejects.toThrow(/comment_not_unique/);
+    await page.setContent('<div style="height:3000px"></div><article class="comments-comment-item">First</article>' +
+      '<script>addEventListener("scroll",()=>document.body.insertAdjacentHTML("beforeend", ' +
+      '`<article class="comments-comment-item">Second</article>`),{once:true})</script>');
+    await loadAllComments(page);
+    expect(await page.locator(SEL.comment).count()).toBe(2);
+
+    const full = await context.newPage();
+    const profile = 'https://www.linkedin.com/in/sara/';
+    const dm = { name: 'Sara Test', slug: 'sara', output: { text: 'Here is the requested link' } };
+    let names = ['Another person'];
+    await full.route('**/*', route => route.fulfill({ contentType: 'text/html', body:
+      route.request().url() === profile
+        ? '<main><section><a href="/messaging/compose/?recipient=sample">Message</a></section></main>'
+        : '<div class="msg-compose-container"><div class="msg-connections-typeahead__added-recipients">' +
+          names.map(name => `<span class="artdeco-pill__text">${name}</span>`).join('') +
+          '</div><div class="msg-s-message-list">History</div><form class="msg-form">' +
+          '<div> Press Enter to Send </div><div class="msg-form__contenteditable" contenteditable="true"></div>' +
+          '</form></div><script>document.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();' +
+          'document.querySelector(".msg-s-message-list").innerText=e.target.innerText}}</script>',
+    }));
+    for (const labels of [['Another person'], [dm.name, 'Someone else']]) {
+      names = labels;
+      await full.goto(profile);
+      await expect(actions.sendDM(full, SEL, dm, dm.output.text)).rejects.toThrow('recipient_mismatch');
+      expect(await full.locator(SEL.msgBox).innerText()).toBe('');
+    }
+    names = [dm.name];
+    await full.goto(profile);
+    expect(await actions.sendDM(full, SEL, dm, dm.output.text)).toBe('sent');
+    await full.close();
     const messages = [];
     const publicActions = [];
     await context.exposeFunction('capture', text => messages.push(text));

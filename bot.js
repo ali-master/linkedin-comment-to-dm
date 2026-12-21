@@ -109,18 +109,19 @@ async function openPost(page, url) {
 }
 
 async function loadAllComments(page) {
+  const rows = page.locator(SEL.comment);
+  const more = page.getByRole('button', { name: SEL.loadMore }).first();
   for (let i = 0; i < 40; i++) {
-    const btn = page.locator('button').filter({ hasText: SEL.loadMore }).first();
-    if (!(await isVisible(btn))) {
-      await page.mouse.wheel(0, rand(1500, 2500));
-      await pause(900, 1600);
-      if (!(await isVisible(btn))) break;
-    }
-    await btn.scrollIntoViewIfNeeded().catch(() => {});
-    const n = await page.locator(SEL.comment).count();
-    await btn.click({ timeout: 3000 }).catch(() => {});
-    await page.locator(SEL.comment).nth(n).waitFor({ state: 'attached', timeout: 3500 }).catch(() => {});
-    if (await page.locator(SEL.comment).count() <= n) break;
+    const n = await rows.count();
+    const clicked = await more.isVisible();
+    if (clicked) {
+      await more.click({ timeout: 3000 }).catch(() => {});
+    } else if (n) {
+      // The next page is loaded when the final comment enters the viewport.
+      await rows.last().evaluate(el => el.scrollIntoView({ block: 'start' }));
+    } else break;
+    await rows.nth(n).waitFor({ state: 'attached', timeout: 3500 }).catch(() => {});
+    if (await rows.count() <= n && (clicked || !(await more.isVisible()))) break;
   }
 }
 
