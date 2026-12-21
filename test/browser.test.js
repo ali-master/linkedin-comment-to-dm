@@ -118,7 +118,7 @@ test.skipIf(!Bun.env.BROWSER_TEST)('offline dashboard and delivery across campai
     await page.setContent('<main><section><a href="/" aria-label="Invite Sara to connect">Connect</a></section></main>');
     expect(await getRelation(page)).toBe('not_connected');
     const reaction = { slug: 'sara', id: 'target', text: 'Guide', output: { reaction: 'celebrate' } };
-    await page.setContent(['other', 'target'].map(id =>
+    await page.setContent('<base href="https://www.linkedin.com/">' + ['other', 'target'].map(id =>
       '<article class="comments-comment-item" data-id="' + id + '"><a href="/in/sara/">Sara</a>' +
       '<p class="update-components-text">Guide</p><button aria-label="Like">Like</button>' +
       '<button aria-label="Celebrate" onclick="this.textContent=123">Celebrate</button></article>'
@@ -126,6 +126,35 @@ test.skipIf(!Bun.env.BROWSER_TEST)('offline dashboard and delivery across campai
     await actions.react(page, SEL, reaction);
     expect(await page.locator('[aria-label=Celebrate]').allInnerTexts()).toEqual(['Celebrate', '123']);
     await expect(actions.react(page, SEL, { ...reaction, id: '' })).rejects.toThrow(/comment_not_unique/);
+    const flatComment = { ...reaction, name: 'Sara Test', output: { reaction: 'like' } };
+    const composer = (prefix) => `
+      <base href="https://www.linkedin.com/"><main componentkey="pagedCommentsContainer">
+        <div contenteditable="true" id="unrelated">Existing post draft</div>
+        <article class="comments-comment-item" data-id="target">
+          <a href="/in/sara/">Sara Test</a><p class="update-components-text">Guide</p>
+          <div role="button" onclick="this.firstChild.id = this.firstChild.id.startsWith('like') ? 'thumbs-up-outline-feed-compact' : 'like-consumption-feed-compact'"><svg id="thumbs-up-outline-feed-compact"></svg></div>
+          <button aria-label="Reply" onclick="document.getElementById('answer').focus()">Reply</button>
+        </article>
+        <div></div>
+        <div>
+          <div id="answer" contenteditable="true"><span data-type="mention" contenteditable="false">${prefix}</span>&nbsp;</div>
+          <button onclick="const row=document.getElementById('saved');row.firstElementChild.nextElementSibling.innerText=document.getElementById('answer').innerText;row.className='comments-comment-item';this.innerText='Posted'">Reply</button>
+        </div>
+        <article id="saved" data-id="answer-id" data-parent-id="target">
+          <a href="/in/me/">Me</a><p class="update-components-text"></p>
+        </article>
+      </main>`;
+    await page.setContent(composer('Different Name'));
+    await expect(actions.reply(page, SEL, flatComment, 'Sent', 'me')).rejects.toThrow('reply_recipient_or_draft_mismatch');
+    await page.setContent(composer(flatComment.name));
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await actions.react(page, SEL, flatComment);
+      await actions.reply(page, SEL, flatComment, 'Sent', 'me');
+    }
+    expect(await page.locator('svg[id="like-consumption-feed-compact"]').count()).toBe(1);
+    expect((await page.innerText('#saved p')).replace(/\s+/g,' ')).toBe('Sara Test Sent');
+    expect(await page.innerText('#unrelated')).toBe('Existing post draft');
+
     await page.setContent('<div style="height:3000px"></div><article class="comments-comment-item">First</article>' +
       '<script>addEventListener("scroll",()=>document.body.insertAdjacentHTML("beforeend", ' +
       '`<article class="comments-comment-item">Second</article>`),{once:true})</script>');

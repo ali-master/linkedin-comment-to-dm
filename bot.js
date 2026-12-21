@@ -131,8 +131,8 @@ async function extractComments(page, threaded = false) {
   });
 }
 
-async function replyToComment(page, c, text) {
-  await actions.reply(page, SEL, c, text);
+async function replyToComment(page, c, text, owner) {
+  await actions.reply(page, SEL, c, text, owner);
   return true;
 }
 
@@ -379,7 +379,7 @@ async function processPosts(page, cfg, dry, persist) {
       const template = type === 'dm' ? cfg.messages.replyDm : cfg.messages.replyInvite;
       const text = custom || fill(pick(template), { firstName: c.name.split(' ')[0] });
       try {
-        await replyToComment(page, c, text);
+        await replyToComment(page, c, text, cfg.mySlug);
         state.replied[rkey] = new Date().toISOString();
         await writeJson(statePath, state);
         event(postKey, c, 'comment_replied', type);
