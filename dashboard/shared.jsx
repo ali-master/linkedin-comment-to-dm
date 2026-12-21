@@ -29,7 +29,7 @@ const errors = {
   invalid_settings: 'برای اجرای واقعی شناسه پروفایل خود را وارد کنید.',
   stale_config: 'تنظیمات تغییر کرده است. صفحه را به‌روزرسانی کنید.',
   already_running: 'اجرای قبلی هنوز تمام نشده است.',
-  session_expired: 'ابتدا با npm run login وارد لینکدین شوید.',
+  session_expired: 'ابتدا با bun run login وارد لینکدین شوید.',
   server_error: 'اجرا ناموفق بود. گزارش سرور را بررسی کنید.',
 };
 

@@ -19,24 +19,22 @@
   "author": "Julien Bonnet (https://no-mad.io)",
   "main": "bot.js",
   "engines": {
-    "node": ">=22.13"
+    "bun": ">=1.5.0"
   },
   "scripts": {
-    "setup": "npm install && npx playwright install chromium",
-    "login": "node login.js",
-    "dry": "node bot.js --dry-run",
-    "start": "node bot.js",
-    "watch": "node bot.js --watch",
-    "server": "node server.js",
-    "test": "node --test",
-    "build": "vite build",
-    "preserver": "npm run build",
-    "pretest": "npm run build"
+    "setup": "bun install --frozen-lockfile && bun --bun run playwright install chromium",
+    "login": "bun login.js",
+    "dry": "bun bot.js --dry-run",
+    "start": "bun bot.js",
+    "watch": "bun bot.js --watch",
+    "server": "bun run build && bun server.js",
+    "test": "bun run build && bun test --isolate",
+    "build": "bun --bun run vite build"
   },
   "dependencies": {
     "@fontsource-variable/vazirmatn": "^5.3.1",
     "file-type": "^22.4.0",
-    "playwright": "^1.48.0"
+    "playwright": "1.66.1"
   },
   "devDependencies": {
     "@base-ui/react": "^1.10.0",
@@ -52,5 +50,7 @@
     "tailwind-merge": "^3.7.3",
     "tailwindcss": "^4.3.5",
     "vite": "^8.4.5"
-  }
+  },
+  "type": "module",
+  "packageManager": "bun@1.5.0"
 }

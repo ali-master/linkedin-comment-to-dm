@@ -1,3 +1,4 @@
+import * as Rules from '../rules.js';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { Eye, Heart, MessagesSquare, Users, Reply, RefreshCw, ArrowUpLeft } from 'lucide-react';

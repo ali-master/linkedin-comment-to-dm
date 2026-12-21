@@ -1,7 +1,8 @@
 *
-!package*.json
+!package.json
+!bun.lock
+!bunfig.toml
 !*.js
 !config.example.json
-!public/
 !dashboard/
 !vite.config.mjs

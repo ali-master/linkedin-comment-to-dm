@@ -1,3 +1,4 @@
+import * as Rules from '../rules.js';
 import { useState, useRef } from 'react';
 import { Paperclip, Plus, ChevronUp, ChevronDown, Trash2 } from 'lucide-react';
 import { number, Modal, Primary, Input, Area, reactions, upload } from './shared';

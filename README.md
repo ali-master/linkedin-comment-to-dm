@@ -1,6 +1,6 @@
 # LinkedIn comment-to-DM campaigns
 
-A self-hosted Node.js and Playwright application with a Persian, right-to-left dashboard. Each post has its own keyword list, message, optional link and active switch. The dashboard shows message history, invitations, unique recipients and per-post totals.
+A self-hosted Bun and Playwright application with a Persian, right-to-left dashboard. Each post has its own keyword list, message, optional link and active switch. The dashboard shows message history, invitations, unique recipients and per-post totals.
 
 This MIT fork builds on [Julien Bonnet's project](https://github.com/julien-bonnet-io/linkedin-comment-to-dm). The [original French guide](README.fr.md) covers the upstream CLI.
 
@@ -8,12 +8,12 @@ This MIT fork builds on [Julien Bonnet's project](https://github.com/julien-bonn
 
 ## Start locally
 
-Use Node.js 22.13 or newer with built-in SQLite and run these commands from the repository root.
+Use Bun 1.5.0 or newer with built-in SQLite and run these commands from the repository root.
 
 ```bash
-npm ci
-npx playwright install chromium  # Optional when Chrome is available
-npm run server
+bun install --frozen-lockfile
+bun --bun run playwright install chromium  # Optional when Chrome is available
+bun run server
 ```
 
 Open [the dashboard](http://127.0.0.1:3789). You can create and edit campaigns without a LinkedIn session. The first save creates a private `config.json` using `config.example.json` as its starting point. Existing local configurations take precedence. Back up your local files before updating from the upstream version that tracked config.json.
@@ -21,14 +21,22 @@ Open [the dashboard](http://127.0.0.1:3789). You can create and edit campaigns w
 1. Add the post URL and title. Separate keywords with English or Persian commas. Select whole word, substring, exact comment or all comments. Matching ignores case, normalizes Arabic and Persian variants of Kaf and Yeh, and treats a zero-width non-joiner as a space.
 2. Enter the complete DM. Use `{firstName}` and optionally `{resourceUrl}`. The per-post message takes priority for both existing and new connections. The preview uses a sample first name.
 3. Set your profile slug in run settings. Automatic checks, public replies and accepting incoming requests are off by default. Dry run is on. The scheduler uses server time and starts after the first configured interval. Changes apply to the next run. Do not start a second worker on the same profile.
-4. Before a browser run, stop the server, run `npm run login`, sign in manually in the dedicated window and press Enter in the terminal. Restart `npm run server`. On macOS the launcher can use an installed Chrome Canary when stable Chrome and bundled Chromium are unavailable.
+4. Before a browser run, stop the server, run `bun run login`, sign in manually in the dedicated window and press Enter in the terminal. Restart `bun run server`. On macOS the launcher can use an installed Chrome Canary when stable Chrome and bundled Chromium are unavailable.
 5. Review the dry-run report. Disabling the global lock for an auto campaign permits live DMs **and outgoing invitations**. People outside the network only receive their DM after connecting. Previously contacted people are skipped for the same post even if the campaign is deleted and added again.
 
 The history tab filters by post. The displayed DM is the text recorded at send time. Legacy CSV entries may lack message bodies. Counts reflect actions taken by the browser, not delivery receipts. The server rejects edits during runs and stale saves from other tabs.
 
+### Bun runtime
+
+Use the committed `bun.lock` with Bun 1.5 or later. The server uses `Bun.serve` and Web requests, `bun:sqlite` for the existing database, and Bun file and shell APIs for the delivery ledger, CSV and uploads. On macOS and Linux, keep `mktemp` and `chmod` available for private files. Windows uses inherited directory permissions. The only use of the process global is [Bun signal handling](https://bun.com/docs/guides/process/os-signals) during shutdown.
+
+The dashboard build runs Vite under Bun. Playwright still controls Chromium and file-type verifies attachment contents. Their dependencies can use Bun's compatibility layer. The production container runs the built dashboard and Bun directly.
+
+To migrate, stop any previous worker or server, keep the same data directory and run the local installation commands above. The existing profile, configuration, state, CSV, media and SQLite files stay in place. Do not run two workers against the same profile.
+
 ## Reports and post discovery
 
-The React dashboard uses Tailwind CSS, TanStack Query for fetching and refreshing data, and TanStack Table for searching, sorting and paging through posts. Vite builds the dashboard before `npm run server` and `npm test`. Use `npm run build` before starting `node server.js` directly. Docker builds the same assets in a separate stage. The [Cult UI](https://www.cult-ui.com/docs/components) Halo controls and analytics chart are bundled locally under the [MIT license](dashboard/ui/LICENSE). The chart uses Persian dates and numbers.
+The React dashboard uses Tailwind CSS, TanStack Query for fetching and refreshing data, and TanStack Table for searching, sorting and paging through posts. Vite builds the dashboard before `bun run server` and `bun run test`. Use `bun run build` before starting `bun server.js` directly. Docker builds the same assets in a separate stage. The [Cult UI](https://www.cult-ui.com/docs/components) Halo controls and analytics chart are bundled locally under the [MIT license](dashboard/ui/LICENSE). The chart uses Persian dates and numbers.
 
 After signing in, set your LinkedIn profile slug. The reports tab reads your recent activity and identifies posts with owner analytics links. Automatic refresh is enabled by default while the dashboard is visible. It checks for stale data approximately every 15 minutes. Disable it in the reports tab for manual refresh. Each scan reads up to 12 posts. Use the older-posts button to look further back. Older snapshots can be stale and the list is not a full account export.
 
@@ -105,19 +113,19 @@ The named volume at `/data` holds the config, private browser profile, CSV and d
 docker compose stop dashboard
 docker compose run --rm --user 0:0 -e DISPLAY -e XAUTHORITY=/tmp/auth \
   -v /tmp/.X11-unix:/tmp/.X11-unix:ro -v "${XAUTHORITY:-$HOME/.Xauthority}:/tmp/auth:ro" \
-  dashboard sh -c 'cp /tmp/auth /tmp/login-auth && chown pwuser /tmp/login-auth && runuser -u pwuser -- env XAUTHORITY=/tmp/login-auth node login.js'
+  dashboard sh -c 'cp /tmp/auth /tmp/login-auth && chown pwuser /tmp/login-auth && runuser -u pwuser -- env XAUTHORITY=/tmp/login-auth bun login.js'
 docker compose up -d
 ```
 
-For a server without a graphical session, provision a private desktop first or use the local Node workflow. Never publish the browser profile or expose a desktop port. Use `docker compose down` without `--volumes` to preserve the data.
+For a server without a graphical session, provision a private desktop first or use the local Bun workflow. Never publish the browser profile or expose a desktop port. Use `docker compose down` without `--volumes` to preserve the data.
 
 ## Tests
 
 ```bash
-npm test
+bun run test
 # Run the complete browser test in isolation after building the image
 docker build -t linkedin-dm-test .
-docker run --rm --network none -e BROWSER_TEST=1 -v "$PWD/test:/app/test:ro" linkedin-dm-test node --test
+docker run --rm --network none -e BROWSER_TEST=1 -v "$PWD/test:/app/test:ro" linkedin-dm-test bun test --isolate
 ```
 
 The browser test uses a temporary data directory, simulated posts and profiles, and intercepted browser requests. It exercises token access, the dashboard, per-post delivery, dry runs, repeat runs and history filtering. No account is needed.
@@ -162,9 +170,9 @@ When enabled, generic public replies use the global reply templates. Questions a
 ## Option A: standalone
 
 ```bash
-npm run dry     # simulation: visits profiles, shows what would happen
-npm start       # run saved campaigns using the mode and global lock
-npm run watch   # loops every 12-20 min (Ctrl+C to stop)
+bun run dry     # simulation: visits profiles, shows what would happen
+bun run start       # run saved campaigns using the mode and global lock
+bun run watch   # loops every 12-20 min (Ctrl+C to stop)
 ```
 
 ## Option B: driven by n8n, Make or Zapier
@@ -172,7 +180,7 @@ npm run watch   # loops every 12-20 min (Ctrl+C to stop)
 The bot becomes a small local server; the orchestrator decides when it runs and sends the leads wherever you want.
 
 ```bash
-npm run server  # listens on http://localhost:3789
+bun run server  # listens on http://localhost:3789
 ```
 
 | Call | Purpose |
@@ -198,14 +206,14 @@ Report returned by `POST /run` (excerpt):
 
 Possible actions: `dm_sent`, `already_received`, `invited`, `invite_pending`, `invite_accepted`, `invite_declined`, `dm_failed`, `invite_failed`, `daily_dm_limit`, `daily_invite_limit`, `unknown_relation`, `comment_replied`, `needs_human_reply`, `comment_not_found`, `error`, and in dry run `would_dm`, `would_invite`, `would_accept_and_dm`.
 
-**n8n**: import `n8n-workflow.json` (Workflows > Import from File). Simplest setup: n8n on the same machine (`npx n8n`).
+**n8n**: import `n8n-workflow.json` (Workflows > Import from File). Simplest setup: n8n on the same machine.
 With n8n in Docker: start the bot with `HOST=0.0.0.0` and a `BOT_TOKEN`, and use `http://host.docker.internal:3789` in the Config node.
 
 **Make or Zapier** run in the cloud and can't reach `localhost`. Either run the bot on a server (below), or expose it through a secure tunnel such as Cloudflare Tunnel (`cloudflared tunnel --url http://localhost:3789`). In both cases set a `BOT_TOKEN` and send it in the `x-bot-token` header. Their code steps can hold the logic (filters, conditions, variants), not the browser.
 
 ```powershell
 # Windows PowerShell
-$env:HOST="0.0.0.0"; $env:BOT_TOKEN="a-long-secret"; npm run server
+$env:HOST="0.0.0.0"; $env:BOT_TOKEN="a-long-secret"; bun run server
 ```
 
 ## On a server (VPS), computer off
@@ -213,14 +221,14 @@ $env:HOST="0.0.0.0"; $env:BOT_TOKEN="a-long-secret"; npm run server
 A Linux VPS with 2 vCPU / 4 GB RAM is enough (a few euros a month). On Ubuntu:
 
 ```bash
-# Node.js 22.13+ installed, then in the bot folder:
-npm install
-npx playwright install --with-deps chromium
+# Bun 1.5.0+ installed, then in the bot folder:
+bun install --frozen-lockfile
+bun --bun run playwright install --with-deps chromium
 sudo apt install -y xvfb          # virtual screen for Chrome
 ```
 
-- **LinkedIn login**: run `npm run login` once on the server, through a temporary remote desktop (VNC). Your computer's session can't be copied: Chrome encrypts it per machine.
-- **Background run**: `xvfb-run npm run watch` (or `xvfb-run npm run server` if an orchestrator drives it), kept alive by `pm2` or `systemd`.
+- **LinkedIn login**: run `bun run login` once on the server, through a temporary remote desktop (VNC). Your computer's session can't be copied: Chrome encrypts it per machine.
+- **Background run**: `xvfb-run bun run watch` (or `xvfb-run bun run server` if an orchestrator drives it), kept alive by `pm2` or `systemd`.
 - `"headless": true` avoids xvfb, but a windowless browser is easier to detect.
 - LinkedIn will see a datacenter IP address: expect a security check in the first days, keep volumes modest.
 

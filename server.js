@@ -1,36 +1,15 @@
-#!/usr/bin/env node
-'use strict';
-/**
- * Mini serveur local pour piloter le bot depuis n8n (ou n'importe quel outil qui sait faire un appel HTTP).
- * Aucune dépendance en plus : module http de Node.
- *
- *   npm run server
- *
- *   GET  /health  -> { ok, busy, lastRun }
- *   POST /run     -> lance un passage, renvoie le rapport (peut durer plusieurs minutes)
- *                    body JSON facultatif : { "dryRun": true, "posts": [ { url, keyword, resourceUrl } ] }
- *   GET  /leads   -> contenu de leads.csv en JSON
- *
- * Variables d'environnement :
- *   PORT       (défaut 3789)
- *   HOST       (défaut 127.0.0.1 ; mets 0.0.0.0 si n8n tourne dans Docker)
- *   BOT_TOKEN  (facultatif : si défini, chaque appel doit envoyer l'en-tête x-bot-token)
- */
-const http = require('http');
-const fs = require('fs');
-const path = require('path');
-const { launch } = require('./browser');
-const queue = require('./queue');
-const activity = require('./activity');
-const { upload } = require('./media');
-const { runOnce, prepareDraft } = require('./bot');
-const { createHash } = require('node:crypto');
-const { configPath, leadsPath: LEADS_PATH, loadConfig, loadState, writeJson } = require('./storage');
-const { validPosts, postKeyOf } = require('./campaigns');
+#!/usr/bin/env bun
+import { launch } from './browser.js';
+import * as queue from './queue.js';
+import * as activity from './activity.js';
+import { upload, maxBytes } from './media.js';
+import { runOnce, prepareDraft } from './bot.js';
+import { configPath, leadsPath, loadConfig, loadState, writeJson, revision } from './storage.js';
+import { validPosts, postKeyOf } from './campaigns.js';
 
-const PORT = Number(process.env.PORT) || 3789;
-const HOST = process.env.HOST || '127.0.0.1';
-const TOKEN = process.env.BOT_TOKEN || '';
+const PORT = Number(Bun.env.PORT) || 3789;
+const HOST = Bun.env.HOST || '127.0.0.1';
+const TOKEN = Bun.env.BOT_TOKEN || '';
 if (!TOKEN && !['127.0.0.1', 'localhost', '::1'].includes(HOST)) {
   throw new Error('Set BOT_TOKEN before listening on a network interface');
 }
@@ -41,19 +20,28 @@ let lastRun = null;
 
 const log = (...a) => console.log(`[${new Date().toLocaleTimeString('fr-FR')}]`, ...a);
 
-function send(res, status, body) {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
-  res.end(JSON.stringify(body));
-}
+const responseHeaders = {
+  'Cache-Control': 'no-store',
+  'X-Content-Type-Options': 'nosniff',
+  'Content-Security-Policy': "default-src 'self'; style-src-attr 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+};
+const send = (status, data) => Response.json(data, { status, headers: responseHeaders });
 
-function readBody(req) {
-  return new Promise((resolve) => {
-    let data = '';
-    req.setEncoding('utf8');
-    req.on('error', () => resolve(null));
-    req.on('data', (c) => { data += c; if (data.length > 1e6) req.destroy(); });
-    req.on('end', () => { try { resolve(data ? JSON.parse(data) : {}); } catch { resolve(null); } });
-  });
+async function readBody(req) {
+  if (Number(req.headers.get('content-length')) > 1e6) return null;
+  try {
+    let size = 0;
+    const chunks = [];
+    if (!req.body) return {};
+    for await (const bytes of req.body) {
+      size += bytes.byteLength;
+      if (size > 1e6) return null;
+      chunks.push(bytes);
+    }
+    return size ? JSON.parse(await new Blob(chunks).text()) : {};
+  } catch {
+    return null;
+  }
 }
 
 function parseCsv(text) {
@@ -78,19 +66,19 @@ function parseCsv(text) {
 
 const assets = new Map([
   ['/', ['dist/index.html', 'text/html; charset=utf-8']],
-  ['/rules.js', ['public/rules.js', 'text/javascript; charset=utf-8']],
   ['/font.woff2', ['node_modules/@fontsource-variable/vazirmatn/files/vazirmatn-arabic-wght-normal.woff2', 'font/woff2']],
 ]);
-const bundles = path.join(__dirname, 'dist/assets');
-if (fs.existsSync(bundles)) {
-  for (const name of fs.readdirSync(bundles)) {
-    if (/\.(css|js)$/.test(name)) {
-      assets.set('/assets/' + name, ['dist/assets/' + name, name.endsWith('.css') ? 'text/css' : 'text/javascript']);
-    }
-  }
+for (const name of new Bun.Glob('dist/assets/*.{css,js}').scanSync(import.meta.dir)) {
+  assets.set(name.slice(4), [name, name.endsWith('.css') ? 'text/css' : 'text/javascript']);
 }
-const revision = cfg => createHash('sha256').update(JSON.stringify(cfg)).digest('hex');
-const leads = () => fs.existsSync(LEADS_PATH) ? parseCsv(fs.readFileSync(LEADS_PATH, 'utf8')) : [];
+
+async function leads() {
+  const csv = Bun.file(leadsPath);
+  return await csv.exists() ? parseCsv(await csv.text()) : [];
+}
+
+let updating = false;
+let stopping = false;
 let timer;
 let nextRun = null;
 let sync = { running: false };
@@ -112,39 +100,38 @@ async function syncProfile(owner, older) {
 }
 
 function scheduledRun() {
-  if (sync.running) {
+  if (updating || sync.running) {
     timer = setTimeout(scheduledRun, 5000);
     return;
   }
   execute({}).catch(e => log('Scheduled run failed:', e.message));
 }
 
-function schedule() {
+function schedule(cfg) {
   clearTimeout(timer);
   nextRun = null;
-  const cfg = loadConfig();
-  if (busy || !cfg.autoRun || !cfg.posts.some(p => p.active !== false)) return;
+  if (stopping || !cfg || busy || !cfg.autoRun || !cfg.posts.some(p => p.active !== false)) return;
   const [min, max] = cfg.watchIntervalMinutes || [12, 20];
   const delay = cfg.pollSeconds ? cfg.pollSeconds * 1000 : Math.max(1, Math.floor(min + Math.random() * (max - min + 1))) * 60000;
   nextRun = new Date(Date.now() + delay).toISOString();
   timer = setTimeout(scheduledRun, delay);
 }
 
-async function execute(overrides, draft = null) {
+async function execute(overrides, draft = null, cfg) {
   busy = true;
   clearTimeout(timer);
   nextRun = null;
   try {
-    const cfg = loadConfig();
+    cfg ??= await loadConfig();
     if (!context) {
-      context = await launch({ headless: process.env.HEADLESS === 'true' || cfg.headless === true });
+      context = await launch({ headless: Bun.env.HEADLESS === 'true' || cfg.headless === true });
       context.on('close', () => { context = null; });
     }
     if (draft) {
       await prepareDraft(context, draft);
       return;
     }
-    const report = await runOnce(context, { overrides });
+    const report = await runOnce(context, { overrides, config: cfg });
     lastRun = { at: new Date().toISOString(), ok: true, events: report.events.length,
       skipped: report.skipped, dryRun: report.dryRun };
     return report;
@@ -153,14 +140,13 @@ async function execute(overrides, draft = null) {
     throw e;
   } finally {
     busy = false;
-    schedule();
+    schedule(cfg);
   }
 }
 
-function dashboard() {
-  const cfg = loadConfig();
-  const state = loadState();
-  const history = leads().reverse().map(row => ({
+async function dashboard() {
+  const [cfg, state, rows] = await Promise.all([loadConfig(), loadState(), leads()]);
+  const history = rows.reverse().map(row => ({
     ...row, message: row.statut === 'dm_envoye' ? state.messages[row.post + '|' + row.slug] : undefined,
   }));
   return { revision: revision(cfg), keys: cfg.posts.map(p => postKeyOf(p.url)), posts: cfg.posts, dryRun: cfg.dryRun,
@@ -170,139 +156,152 @@ function dashboard() {
     gapSeconds: cfg.gapSeconds || 0,
     pollSeconds: cfg.pollSeconds || 0,
     queued: cfg.posts.map(p => queue.count(p)),
-    headless: process.env.HEADLESS === 'true' || cfg.headless === true,
+    headless: Bun.env.HEADLESS === 'true' || cfg.headless === true,
     interval: cfg.watchIntervalMinutes || [12, 20], history, busy, lastRun, nextRun };
 }
 
-async function handle(req, res) {
-  res.setHeader('Cache-Control', 'no-store');
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Content-Security-Policy', "default-src 'self'; style-src-attr 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
-  const route = req.url.split('?')[0];
+async function handle(req, server) {
+  const { pathname: route, searchParams: params } = new URL(req.url);
   if (req.method === 'GET' && assets.has(route)) {
     const [file, type] = assets.get(route);
-    res.setHeader('Content-Type', type);
-    return res.end(fs.readFileSync(path.join(__dirname, file)));
+    return new Response(Bun.file(import.meta.dir + '/' + file), {
+      headers: { ...responseHeaders, 'Content-Type': type },
+    });
   }
-  if (TOKEN && req.headers['x-bot-token'] !== TOKEN) return send(res, 401, { error: 'invalid_token' });
-  if (!TOKEN && req.headers['sec-fetch-site'] === 'cross-site') return send(res, 403, { error: 'invalid_origin' });
-  if (!TOKEN && !/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(req.headers.host)) {
-    return send(res, 403, { error: 'invalid_host' });
+  const host = req.headers.get('host');
+  const origin = req.headers.get('origin');
+  if (TOKEN && req.headers.get('x-bot-token') !== TOKEN) return send(401, { error: 'invalid_token' });
+  if (!TOKEN && req.headers.get('sec-fetch-site') === 'cross-site') return send(403, { error: 'invalid_origin' });
+  if (!TOKEN && !/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host)) {
+    return send(403, { error: 'invalid_host' });
   }
-  if (req.headers.origin && !['http://', 'https://'].some(s => req.headers.origin === s + req.headers.host)) {
-    return send(res, 403, { error: 'invalid_origin' });
+  if (origin && !['http://', 'https://'].some(s => origin === s + host)) {
+    return send(403, { error: 'invalid_origin' });
   }
-  if (req.method === 'GET' && route === '/health') return send(res, 200, { ok: true, busy, lastRun, nextRun });
+  if (req.method === 'GET' && route === '/health') return send(200, { ok: true, busy, lastRun, nextRun });
   if (req.method === 'GET' && route === '/leads') {
-    const rows = leads();
-    return send(res, 200, { ok: true, count: rows.length, leads: rows });
+    const rows = await leads();
+    return send(200, { ok: true, count: rows.length, leads: rows });
   }
-  if (req.method === 'GET' && route === '/api/dashboard') return send(res, 200, dashboard());
+  if (req.method === 'GET' && route === '/api/dashboard') return send(200, await dashboard());
   if (route === '/api/activity' && req.method === 'GET') {
-    const { mySlug } = loadConfig();
-    return send(res, 200, { ...activity.report(mySlug), sync: sync.owner === mySlug ? sync : { running: false } });
+    const { mySlug } = await loadConfig();
+    return send(200, { ...activity.report(mySlug), sync: sync.owner === mySlug ? sync : { running: false } });
   }
   if (route === '/api/comments' && req.method === 'GET') {
-    const params = new URL(req.url, 'http://localhost').searchParams;
     const id = params.get('post');
     const offset = Number(params.get('offset'));
-    if (!/^\d{19}$/.test(id) || !Number.isSafeInteger(offset) || offset < 0) return send(res, 400, { error: 'invalid_query' });
-    return send(res, 200, activity.listComments(loadConfig().mySlug || '', id, offset));
-  }
-  if (route === '/api/activity/sync' && req.method === 'POST') {
-    const body = await readBody(req);
-    const cfg = loadConfig();
-    if (body?.revision !== revision(cfg)) return send(res, 409, { error: 'stale_config' });
-    if (!cfg.mySlug) return send(res, 400, { error: 'missing_slug' });
-    if (busy) return send(res, 409, { error: 'already_running' });
-    if (!sync.running) void syncProfile(cfg.mySlug, body.older === true);
-    return send(res, 202, { running: true });
+    if (!/^\d{19}$/.test(id) || !Number.isSafeInteger(offset) || offset < 0) return send(400, { error: 'invalid_query' });
+    return send(200, activity.listComments((await loadConfig()).mySlug || '', id, offset));
   }
   if (req.method === 'POST' && route === '/api/media') {
-    try { return send(res, 201, await upload(req)); }
-    catch (e) { return send(res, 400, { error: e.message === 'invalid_size' ? 'invalid_size' : 'invalid_media' }); }
+    try { return send(201, await upload(req)); }
+    catch (e) { return send(400, { error: e.message === 'invalid_size' ? 'invalid_size' : 'invalid_media' }); }
   }
   if (req.method === 'GET' && route === '/api/drafts') {
-    const params = new URL(req.url, 'http://localhost').searchParams;
-    const cfg = loadConfig();
+    const cfg = await loadConfig();
     const post = cfg.posts[Number(params.get('post'))];
-    if (!post || post.mode === 'auto' || params.get('rev') !== revision(cfg)) return send(res, 409, { error: 'stale_config' });
-    return send(res, 200, queue.list(post, Number(params.get('before')) || undefined));
+    if (!post || post.mode === 'auto' || params.get('rev') !== revision(cfg)) return send(409, { error: 'stale_config' });
+    return send(200, queue.list(post, Number(params.get('before')) || undefined));
   }
-  if (req.method === 'POST' && route === '/api/compose') {
-    const body = await readBody(req);
-    if (busy || sync.running) return send(res, 409, { error: 'already_running' });
-    const cfg = loadConfig();
-    if (body?.revision !== revision(cfg) || !Number.isSafeInteger(body.id)) return send(res, 409, { error: 'stale_config' });
-    if (cfg.headless || process.env.HEADLESS === 'true') return send(res, 409, { error: 'headless' });
+
+  const save = req.method === 'PUT' && route === '/api/dashboard';
+  if (!save && !(req.method === 'POST' && ['/run', '/api/compose', '/api/activity/sync'].includes(route))) {
+    return send(404, { error: 'not_found' });
+  }
+  const body = await readBody(req);
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return send(400, { error: 'invalid_json' });
+  // Protect the revision check and write across asynchronous file I/O.
+  if (busy || updating) return send(409, { error: 'already_running' });
+  updating = true;
+  try {
+    const cfg = await loadConfig();
+    if (route === '/run' || route === '/api/compose') server.timeout(req, 0);
+    return await change(route, body, cfg);
+  } finally {
+    updating = false;
+  }
+}
+
+async function change(route, body, cfg) {
+  if ((route !== '/run' || body.revision !== undefined) && body.revision !== revision(cfg)) {
+    return send(409, { error: 'stale_config' });
+  }
+  if (route === '/api/activity/sync') {
+    if (!cfg.mySlug) return send(400, { error: 'missing_slug' });
+    if (!sync.running) void syncProfile(cfg.mySlug, body.older === true);
+    return send(202, { running: true });
+  }
+  if (sync.running) return send(409, { error: 'already_running' });
+  if (route === '/api/compose') {
+    if (!Number.isSafeInteger(body.id)) return send(400, { error: 'invalid_query' });
+    if (cfg.headless || Bun.env.HEADLESS === 'true') return send(409, { error: 'headless' });
     const draft = queue.draft(cfg, body.id);
-    if (!draft) return send(res, 404, { error: 'missing_draft' });
-    try { await execute({}, draft); }
+    if (!draft) return send(404, { error: 'missing_draft' });
+    try { await execute({}, draft, cfg); }
     catch (e) {
       const known = ['not_connected', 'existing_draft', 'already_received', 'profile_mismatch', 'attachment_failed', 'attachment_unavailable'];
-      return send(res, 409, { error: known.includes(e.message) ? e.message : 'compose_failed' });
+      return send(409, { error: known.includes(e.message) ? e.message : 'compose_failed' });
     }
-    return send(res, 200, { ok: true });
+    return send(200, { ok: true });
   }
-  const save = req.method === 'PUT' && route === '/api/dashboard';
-  if (!save && !(req.method === 'POST' && route === '/run')) return send(res, 404, { error: 'not_found' });
-  const body = await readBody(req);
-  if (!body || typeof body !== 'object' || Array.isArray(body)) return send(res, 400, { error: 'invalid_json' });
-  if (busy) return send(res, 409, { error: 'already_running' });
-  if (body.posts !== undefined && !validPosts(body.posts)) return send(res, 400, { error: 'invalid_posts' });
-  if (save) {
-    const cfg = loadConfig();
-    if (revision(cfg) !== body.revision) return send(res, 409, { error: 'stale_config' });
+  if (body.posts !== undefined && !validPosts(body.posts)) return send(400, { error: 'invalid_posts' });
+  if (route === '/api/dashboard') {
     const flags = ['autoRun', 'dryRun', 'replyToComments', 'acceptIncomingInvites'];
     if (!Array.isArray(body.posts) || flags.some(k => typeof body[k] !== 'boolean') ||
         typeof body.mySlug !== 'string' || /[/?#\s]/.test(body.mySlug) || (!body.dryRun && !body.mySlug)) {
-      return send(res, 400, { error: 'invalid_settings' });
+      return send(400, { error: 'invalid_settings' });
     }
     if (body.gapSeconds !== undefined) {
-      if (![0, 5, 15, 30, 60, 120].includes(body.gapSeconds)) return send(res, 400, { error: 'invalid_settings' });
+      if (![0, 5, 15, 30, 60, 120].includes(body.gapSeconds)) return send(400, { error: 'invalid_settings' });
       cfg.gapSeconds = body.gapSeconds;
     }
     if (body.pollSeconds !== undefined) {
       if (!Number.isInteger(body.pollSeconds) || (body.pollSeconds !== 0 && (body.pollSeconds < 30 || body.pollSeconds > 86400))) {
-        return send(res, 400, { error: 'invalid_settings' });
+        return send(400, { error: 'invalid_settings' });
       }
       cfg.pollSeconds = body.pollSeconds;
     }
     for (const key of [...flags, 'posts', 'mySlug']) cfg[key] = body[key];
-    writeJson(configPath, cfg);
+    await writeJson(configPath, cfg);
     queue.prune(cfg.posts);
-    schedule();
-    return send(res, 200, dashboard());
+    schedule(cfg);
+    return send(200, await dashboard());
   }
-  if (sync.running) return send(res, 409, { error: 'already_running' });
-  if (body.revision && body.revision !== revision(loadConfig())) return send(res, 409, { error: 'stale_config' });
   if (body.posts?.some(p => p.mode === 'auto')) {
-    const approved = loadConfig().posts.filter(p => p.mode === 'auto' && p.active !== false);
+    const approved = cfg.posts.filter(p => p.mode === 'auto' && p.active !== false);
     if (body.posts.some(p => p.mode === 'auto' && !approved.some(a => revision(a) === revision(p)))) {
-      return send(res, 400, { error: 'unapproved_auto' });
+      return send(400, { error: 'unapproved_auto' });
     }
   }
-  const report = await execute(body);
-  return send(res, 200, { ok: true, ...report });
+  const report = await execute(body, null, cfg);
+  return send(200, { ok: true, ...report });
 }
 
-const server = http.createServer((req, res) => {
-  handle(req, res).catch(e => {
-    log(e.message);
-    const expired = e.message === 'SESSION_EXPIRED';
-    send(res, expired ? 401 : 500, { ok: false, error: expired ? 'session_expired' : 'server_error' });
-  });
+
+const initial = await loadConfig();
+const server = Bun.serve({
+  hostname: HOST,
+  port: PORT,
+  maxRequestBodySize: maxBytes,
+  fetch: handle,
+  error(error) {
+    log(error.message);
+    const expired = error.message === 'SESSION_EXPIRED';
+    return send(expired ? 401 : 500, { ok: false, error: expired ? 'session_expired' : 'server_error' });
+  },
 });
-server.listen(PORT, HOST, () => {
-  log('Dashboard http://' + HOST + ':' + PORT);
-  schedule();
-});
+log('Dashboard ' + server.url);
+schedule(initial);
+
 async function stop() {
+  if (stopping) return;
+  stopping = true;
   clearTimeout(timer);
-  server.close();
+  const closed = server.stop(true);
   if (reader) await reader.close().catch(() => {});
   if (context) await context.close().catch(() => {});
-  process.exit(0);
+  await closed;
 }
 process.on('SIGINT', stop);
 process.on('SIGTERM', stop);

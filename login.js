@@ -1,20 +1,16 @@
-'use strict';
-const readline = require('readline');
-const { launch } = require('./browser');
+#!/usr/bin/env bun
+import { launch } from './browser.js';
 
-(async () => {
-  const context = await launch({ headless: false });
-  const page = context.pages()[0] || (await context.newPage());
+const context = await launch({ headless: false });
+try {
+  const page = context.pages()[0] || await context.newPage();
   await page.goto('https://www.linkedin.com/login', { waitUntil: 'domcontentloaded' });
-
-  console.log('\n👉 Connecte-toi à LinkedIn dans la fenêtre qui vient de s\'ouvrir (2FA / captcha compris).');
-  console.log('   Quand tu vois ton fil d\'actualité, reviens ici et appuie sur Entrée.\n');
-
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-  await new Promise((resolve) => rl.question('Entrée pour terminer... ', () => { rl.close(); resolve(); }));
-
-  await page.goto('https://www.linkedin.com/feed/', { waitUntil: 'domcontentloaded' }).catch(() => {});
-  const ok = /linkedin\.com\/feed/.test(page.url());
-  console.log(ok ? '✅ Session enregistrée. Tu peux lancer : npm run dry' : '⚠️  Pas l\'air connecté, relance npm run login.');
+  console.log('Sign in to LinkedIn in the browser. When the feed appears, press Enter here.');
+  for await (const chunk of Bun.stdin.stream()) {
+    if (chunk.includes(10) || chunk.includes(13)) break;
+  }
+  await page.goto('https://www.linkedin.com/feed/', { waitUntil: 'domcontentloaded' });
+  console.log(/linkedin\.com\/feed/.test(page.url()) ? 'Session saved. Try bun run dry.' : 'Login incomplete. Retry bun run login.');
+} finally {
   await context.close();
-})();
+}

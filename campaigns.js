@@ -1,5 +1,3 @@
-'use strict';
-
 function postKeyOf(url) {
   const parsed = new URL(url);
   return parsed.pathname.match(/\d{19}/)?.[0] || url;
@@ -25,8 +23,8 @@ function isResourceUrl(value) {
   }
 }
 
-const { compile, fill, norm, matcher } = require('./public/rules');
-const { validFile } = require('./media');
+import { compile, fill, norm, matcher } from './rules.js';
+import { validFile } from './media.js';
 
 function validAction(a, fallback) {
   if (!a || typeof a !== 'object') return false;
@@ -69,4 +67,4 @@ function directMessage(post, messages, firstName, newlyConnected) {
   return plan.text;
 }
 
-module.exports = { postKeyOf, validPosts, matchesKeyword, directMessage, fill, compile };
+export { postKeyOf, validPosts, matchesKeyword, directMessage, fill, compile };

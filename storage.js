@@ -1,29 +1,60 @@
-'use strict';
+import { $ } from 'bun';
 
-const path = require('node:path');
-const fs = require('node:fs');
-const root = path.resolve(process.env.DATA_DIR || __dirname);
-fs.mkdirSync(root, { recursive: true, mode: 0o700 });
-const configPath = path.join(root, 'config.json');
-const statePath = path.join(root, 'state.json');
-const leadsPath = path.join(root, 'leads.csv');
+export const root = Bun.fileURLToPath(Bun.pathToFileURL(Bun.env.DATA_DIR || import.meta.dir));
+export const configPath = root + '/config.json';
+export const statePath = root + '/state.json';
+export const leadsPath = root + '/leads.csv';
+export const windows = Bun.env.OS === 'Windows_NT';
 
-function writeJson(file, data) {
-  const temp = file + '.tmp';
-  fs.writeFileSync(temp, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 });
-  fs.renameSync(temp, file);
+export async function ensureDirectory(dir) {
+  try {
+    if ((await Bun.file(dir).stat()).isDirectory()) return;
+    throw new Error('Expected a directory: ' + dir);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  await $`mkdir -p ${dir}`;
+  if (!windows) await $`chmod 700 ${dir}`;
+}
+await ensureDirectory(root);
+
+// Create the private file before writing any account data. Keep it on the target filesystem.
+export async function privateTemp(dir) {
+  if (windows) return dir + '/' + crypto.randomUUID() + '.tmp';
+  return (await $`mktemp ${dir + '/.private.tmp.XXXXXXXX'}`.text()).trimEnd();
 }
 
-function loadConfig() {
-  const file = fs.existsSync(configPath) ? configPath : path.join(__dirname, 'config.example.json');
-  return JSON.parse(fs.readFileSync(file, 'utf8'));
+export async function writeJson(file, data) {
+  const temp = await privateTemp(root);
+  try {
+    await Bun.write(temp, JSON.stringify(data, null, 2) + '\n');
+    await $`mv -f ${temp} ${file}`;
+  } catch (error) {
+    await Bun.file(temp).delete().catch(() => {});
+    throw error;
+  }
 }
 
-function loadState() {
+export async function loadConfig() {
+  try {
+    return await Bun.file(configPath).json();
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    return Bun.file(import.meta.dir + '/config.example.json').json();
+  }
+}
+
+export async function loadState() {
   const empty = { delivered: {}, invited: {}, checked: {}, replied: {}, daily: {}, messages: {} };
-  if (!fs.existsSync(statePath)) return empty;
-  // A damaged delivery ledger must never cause a fresh round of DMs.
-  return { ...empty, ...JSON.parse(fs.readFileSync(statePath, 'utf8')) };
+  try {
+    const state = await Bun.file(statePath).json();
+    if (!state || typeof state !== 'object' || Array.isArray(state)) throw new Error('Invalid delivery ledger');
+    return { ...empty, ...state };
+  } catch (error) {
+    // Never treat a damaged or unreadable delivery ledger as a fresh installation.
+    if (error.code !== 'ENOENT') throw error;
+    return empty;
+  }
 }
 
-module.exports = { root, configPath, statePath, leadsPath, writeJson, loadConfig, loadState };
+export const revision = value => Bun.CryptoHasher.hash('sha256', JSON.stringify(value), 'hex');

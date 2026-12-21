@@ -1,3 +1,4 @@
+import * as Rules from '../rules.js';
 import {
   getCoreRowModel,
   getFilteredRowModel,

@@ -1,7 +1,5 @@
-'use strict';
-
-const { database } = require('./queue');
-const { SEL, extractComments } = require('./bot');
+import { database } from './queue.js';
+import { SEL, extractComments } from './bot.js';
 
 const analytics = 'main a[href*="/analytics/post-summary/"]';
 const limit = 12;
@@ -17,32 +15,32 @@ function tables() {
 function report(owner) {
   if (!owner) return { posts: [], unique: 0 };
   const db = tables();
-  const posts = db.prepare('SELECT details,synced FROM activity WHERE owner=? ORDER BY id DESC').all(owner)
+  const posts = db.query('SELECT details,synced FROM activity WHERE owner=? ORDER BY id DESC').all(owner)
     .map(row => ({ ...JSON.parse(row.details), synced: row.synced }));
-  const unique = db.prepare('SELECT count(DISTINCT slug) AS n FROM comments WHERE owner=? AND slug<>owner').get(owner).n;
+  const unique = db.query('SELECT count(DISTINCT slug) AS n FROM comments WHERE owner=? AND slug<>owner').get(owner).n;
   return { posts, unique };
 }
 
 function listComments(owner, id, offset) {
-  const rows = tables().prepare('SELECT name,slug,body FROM comments WHERE owner=? AND post=? ORDER BY rowid LIMIT 50 OFFSET ?')
+  const rows = tables().query('SELECT name,slug,body FROM comments WHERE owner=? AND post=? ORDER BY rowid LIMIT 50 OFFSET ?')
     .all(owner, id, offset);
   return rows.map(({ name, slug, body }) => ({ name, slug, body, mine: slug === owner }));
 }
 
 function savePost(owner, post, items) {
   const db = tables();
-  const insert = db.prepare('INSERT OR REPLACE INTO comments VALUES(?,?,?,?,?,?)');
+  const insert = db.query('INSERT OR REPLACE INTO comments VALUES(?,?,?,?,?,?)');
   db.exec('BEGIN IMMEDIATE');
   try {
     const partial = post.total == null || items.length < post.total;
     // Keep previously seen comments when LinkedIn returns a truncated page.
-    if (!partial) db.prepare('DELETE FROM comments WHERE owner=? AND post=?').run(owner, post.id);
+    if (!partial) db.query('DELETE FROM comments WHERE owner=? AND post=?').run(owner, post.id);
     for (const c of items) {
       insert.run(owner, post.id, c.id || JSON.stringify([c.slug, c.text]), c.name, c.slug, c.text);
     }
-    const counts = db.prepare('SELECT count(*) AS loaded,count(*) FILTER (WHERE slug=owner) AS mine FROM comments WHERE owner=? AND post=?')
+    const counts = db.query('SELECT count(*) AS loaded,count(*) FILTER (WHERE slug=owner) AS mine FROM comments WHERE owner=? AND post=?')
       .get(owner, post.id);
-    db.prepare('INSERT OR REPLACE INTO activity VALUES(?,?,?,?)')
+    db.query('INSERT OR REPLACE INTO activity VALUES(?,?,?,?)')
       .run(owner, post.id, JSON.stringify({ ...post, ...counts, partial }), Date.now());
     db.exec('COMMIT');
   } catch (e) {
@@ -154,4 +152,4 @@ async function syncActivity(context, owner, older, progress) {
   } finally { await page.close().catch(() => {}); }
 }
 
-module.exports = { report, listComments, syncActivity, savePost };
+export { report, listComments, syncActivity, savePost };

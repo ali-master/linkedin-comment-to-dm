@@ -1,6 +1,4 @@
-'use strict';
-
-const { filePath } = require('./media');
+import { filePath } from './media.js';
 const clean = value => value.replace(/\s+/g, ' ').trim();
 
 async function insert(page, editor, text) {
@@ -114,4 +112,4 @@ async function reply(page, sel, c, text) {
   await submit.click({ timeout: 4500 });
 }
 
-module.exports = { compose, sendDM, react, reply };
+export { compose, sendDM, react, reply };

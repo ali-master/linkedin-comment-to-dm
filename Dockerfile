@@ -1,20 +1,22 @@
-FROM node:24-bookworm-slim AS dashboard
+FROM oven/bun:1.5.0 AS deps
 WORKDIR /app
-COPY package*.json ./
-RUN npm ci --include=dev --ignore-scripts --no-audit --no-fund
-COPY vite.config.mjs ./
+COPY package.json bun.lock ./
+RUN bun install --production --frozen-lockfile --ignore-scripts
+
+FROM deps AS dashboard
+RUN bun install --frozen-lockfile --ignore-scripts
+COPY vite.config.mjs rules.js ./
 COPY dashboard/ dashboard/
-COPY public/ public/
-RUN npm run build
+RUN bun run build
 
 FROM mcr.microsoft.com/playwright:v1.66.1-noble
 WORKDIR /app
-COPY package*.json ./
-RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund && mkdir /data && chown pwuser:pwuser /data
-COPY *.js config.example.json ./
-COPY public/ public/
+COPY --from=deps /usr/local/bin/bun /usr/local/bin/bun
+COPY --from=deps /app/node_modules/ node_modules/
 COPY --from=dashboard /app/dist/ dist/
+COPY package.json bunfig.toml *.js config.example.json ./
+RUN rm -f /usr/local/bin/node /usr/local/bin/npm /usr/local/bin/npx && mkdir /data && chown pwuser:pwuser /data
 ENV HOST=0.0.0.0 HEADLESS=true DATA_DIR=/data
 USER pwuser
 EXPOSE 3789
-CMD ["node", "server.js"]
+CMD ["bun", "server.js"]

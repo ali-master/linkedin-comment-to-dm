@@ -23,18 +23,17 @@ Guide complet (contexte, fonctionnement, limites, alternatives) : https://no-mad
 
 ## Installation (une fois)
 
-Prérequis : [Node.js](https://nodejs.org) 18 ou plus, et idéalement Google Chrome installé.
+Prérequis : [Bun](https://bun.com) 1.5 ou plus, et idéalement Google Chrome installé.
 
 ```bash
 cd linkedin-comment-to-dm
-npm run setup      # installe Playwright + navigateur
-npm run login      # ouvre une fenêtre : connecte-toi à LinkedIn, puis Entrée dans le terminal
+bun run setup      # installe Playwright + navigateur
+bun run login      # ouvre une fenêtre : connecte-toi à LinkedIn, puis Entrée dans le terminal
 ```
 
-> Windows : si PowerShell refuse `npm` ("l'exécution de scripts est désactivée"), utilise `npm.cmd` à la place.
 > Chemin avec des espaces : mets-le entre guillemets, `cd "C:\Users\moi\Desktop\Mon dossier\linkedin-comment-to-dm"`.
 
-La session est gardée dans `.browser-profile/`. Si LinkedIn te déconnecte, relance `npm run login`.
+La session est gardée dans `.browser-profile/`. Si LinkedIn te déconnecte, relance `bun run login`.
 
 ## Configuration : `config.json`
 
@@ -63,9 +62,9 @@ La session est gardée dans `.browser-profile/`. Si LinkedIn te déconnecte, rel
 ## Option A : en autonomie
 
 ```bash
-npm run dry     # simulation : visite les profils, affiche ce qui serait fait
-npm start       # un passage réel (après "dryRun": false)
-npm run watch   # en boucle toutes les 12-20 min (Ctrl+C pour arrêter)
+bun run dry     # simulation : visite les profils, affiche ce qui serait fait
+bun run start       # un passage réel (après "dryRun": false)
+bun run watch   # en boucle toutes les 12-20 min (Ctrl+C pour arrêter)
 ```
 
 ## Option B : piloté par n8n
@@ -73,7 +72,7 @@ npm run watch   # en boucle toutes les 12-20 min (Ctrl+C pour arrêter)
 Le bot devient un petit serveur local ; n8n décide quand il passe et envoie les leads où tu veux (CRM, Sheets, Slack…).
 
 ```bash
-npm run server  # écoute sur http://localhost:3789
+bun run server  # écoute sur http://localhost:3789
 ```
 
 | Appel | Rôle |
@@ -99,19 +98,19 @@ Rapport de `POST /run` (extrait) :
 
 Actions possibles : `dm_sent`, `already_received`, `invited`, `invite_pending`, `invite_accepted`, `invite_declined`, `dm_failed`, `invite_failed`, `daily_dm_limit`, `daily_invite_limit`, `unknown_relation`, `comment_replied`, `needs_human_reply`, `comment_not_found`, `error`, et en dry run `would_dm`, `would_invite`, `would_accept_and_dm`.
 
-Dans n8n : **Import from File** puis `n8n-workflow.json`. Le plus simple est n8n en local (`npx n8n`), sur le même ordi que le bot.
+Dans n8n : **Import from File** puis `n8n-workflow.json`. Le plus simple est n8n en local, sur le même ordi que le bot.
 Avec n8n dans Docker : lance le bot avec `HOST=0.0.0.0` et un `BOT_TOKEN`, et mets `http://host.docker.internal:3789` dans le nœud Config.
 
 ```powershell
 # Windows PowerShell
-$env:HOST="0.0.0.0"; $env:BOT_TOKEN="un-secret-long"; npm run server
+$env:HOST="0.0.0.0"; $env:BOT_TOKEN="un-secret-long"; bun run server
 ```
 
 ## Avec Make ou Zapier
 
 Make et Zapier tournent dans le cloud : ils ne peuvent pas joindre `http://localhost:3789`. Deux options :
 
-- **Un VPS** (voir ci-dessous) : le bot y tourne en `npm run server`, exposé derrière un reverse proxy HTTPS.
+- **Un VPS** (voir ci-dessous) : le bot y tourne en `bun run server`, exposé derrière un reverse proxy HTTPS.
 - **Un tunnel sécurisé** vers votre ordinateur, par exemple Cloudflare Tunnel (`cloudflared tunnel --url http://localhost:3789`) : vous obtenez une adresse publique à appeler depuis Make ou Zapier.
 
 Dans les deux cas, **définissez un `BOT_TOKEN`** et envoyez l'en-tête `x-bot-token` à chaque appel. Le scénario reprend le workflow n8n : planification → `GET /health` → `POST /run` → traitement des `events` → CRM.
@@ -122,14 +121,14 @@ Les modules de code de Make ou Zapier peuvent porter la logique (filtres, condit
 Un VPS Linux à 2 vCPU / 4 Go de RAM suffit (quelques euros par mois). Sur Ubuntu :
 
 ```bash
-# Node.js 20+ installé, puis dans le dossier du bot :
-npm install
-npx playwright install --with-deps chromium
+# Bun 1.5.0+ installé, puis dans le dossier du bot :
+bun install --frozen-lockfile
+bun --bun run playwright install --with-deps chromium
 sudo apt install -y xvfb          # écran virtuel pour Chrome
 ```
 
-- **Connexion LinkedIn** : faites `npm run login` une fois sur le serveur, via un bureau à distance temporaire (VNC). La session de votre ordinateur ne se copie pas : Chrome la chiffre par machine.
-- **Lancement en tâche de fond** : `xvfb-run npm run watch` (ou `xvfb-run npm run server` si n8n pilote), gardé en vie par `pm2` ou `systemd`.
+- **Connexion LinkedIn** : faites `bun run login` une fois sur le serveur, via un bureau à distance temporaire (VNC). La session de votre ordinateur ne se copie pas : Chrome la chiffre par machine.
+- **Lancement en tâche de fond** : `xvfb-run bun run watch` (ou `xvfb-run bun run server` si n8n pilote), gardé en vie par `pm2` ou `systemd`.
 - `"headless": true` dans `config.json` évite xvfb, mais un navigateur sans écran est plus facile à détecter.
 - **n8n sur le même serveur** : `HOST=0.0.0.0` + `BOT_TOKEN`, et ne pas ouvrir le port 3789 au public.
 - LinkedIn verra une adresse IP de datacenter : attendez-vous à une vérification les premiers jours, gardez des volumes modestes.

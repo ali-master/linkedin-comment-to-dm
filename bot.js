@@ -1,5 +1,4 @@
-#!/usr/bin/env node
-'use strict';
+#!/usr/bin/env bun
 /**
  * LinkedIn comment-to-DM bot (Playwright)
  *
@@ -13,36 +12,37 @@
  *     - invitation en attente    -> on repassera plus tard
  *  4. répond sous les commentaires traités
  *
- *  npm run dry    -> simulation (visite les profils, n'envoie rien)
- *  npm start      -> un passage
- *  npm run watch  -> tourne en boucle toutes les 12-20 min
+ *  bun run dry    -> simulation (visite les profils, n'envoie rien)
+ *  bun run start      -> un passage
+ *  bun run watch  -> tourne en boucle toutes les 12-20 min
  */
-const fs = require('fs');
-const queue = require('./queue');
-const actions = require('./actions');
-const { launch } = require('./browser');
-const { loadConfig, loadState, writeJson, statePath, leadsPath: LEADS_PATH } = require('./storage');
-const { postKeyOf, validPosts, fill } = require('./campaigns');
+import { $ } from 'bun';
+import * as queue from './queue.js';
+import * as actions from './actions.js';
+import { launch } from './browser.js';
+import { loadConfig, loadState, writeJson, statePath, leadsPath as LEADS_PATH, privateTemp, root } from './storage.js';
+import { postKeyOf, validPosts, fill } from './campaigns.js';
 
 const rand = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const sleep = Bun.sleep;
 const pause = (min = 800, max = 2200) => sleep(rand(min, max));
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 const today = () => new Date().toISOString().slice(0, 10);
 const ts = () => new Date().toLocaleTimeString('fr-FR');
 const log = (...a) => console.log(`[${ts()}]`, ...a);
 
-function saveState(state) {
-  writeJson(statePath, state);
-}
-
-function appendLead(row) {
+async function appendLead(row) {
   const header = 'date,post,nom,slug,profil,statut,commentaire\n';
-  if (!fs.existsSync(LEADS_PATH)) fs.writeFileSync(LEADS_PATH, header, { mode: 0o600 });
+
   const esc = (v) => `"${String(v ?? '').replace(/"/g, '""').replace(/\s+/g, ' ').trim()}"`;
   const line = [new Date().toISOString(), row.post, row.name, row.slug,
     `https://www.linkedin.com/in/${row.slug}/`, row.status, row.text].map(esc).join(',');
-  fs.appendFileSync(LEADS_PATH, line + '\n');
+  if (!await Bun.file(LEADS_PATH).exists()) {
+    const temp = await privateTemp(root);
+    await Bun.write(temp, header);
+    await $`mv ${temp} ${LEADS_PATH}`;
+  }
+  await $`printf "%s" ${line + '\n'} >> ${LEADS_PATH}`;
 }
 
 // Un commentaire qui pose une vraie question (ou qui ouvre une discussion) mérite une réponse humaine :
@@ -235,8 +235,8 @@ async function sendDM(page, text, marker, recipient) {
 // ---------------------------------------------------------------- main run
 // overrides : { dryRun, posts } envoyés par n8n (POST /run) pour remplacer config.json le temps d'un passage.
 // Renvoie un rapport structuré : ce qui a été vu et fait, personne par personne.
-async function runOnce(context, { dryRunFlag = false, overrides = {} } = {}) {
-  const cfg = { ...loadConfig() };
+async function runOnce(context, { dryRunFlag = false, overrides = {}, config } = {}) {
+  const cfg = { ...(config ?? await loadConfig()) };
   if (Array.isArray(overrides.posts) && overrides.posts.length) cfg.posts = overrides.posts;
 
   if (!validPosts(cfg.posts)) throw new Error('Invalid campaign configuration');
@@ -265,7 +265,7 @@ async function processPosts(page, cfg, dry, persist) {
     return report;
   }
 
-  const state = loadState();
+  const state = await loadState();
   const day = today();
   state.daily[day] = state.daily[day] || { dm: 0, invite: 0 };
   const counters = state.daily[day];
@@ -333,9 +333,9 @@ async function processPosts(page, cfg, dry, persist) {
               counters.dm++;
               replies.push({ c, key, type: 'dm' });
             }
-            saveState(state);
+            await writeJson(statePath, state);
             if (persist) queue.complete(postKey, c.slug);
-            appendLead({ post: postKey, name: c.name, slug: c.slug, status: res === 'sent' ? 'dm_envoye' : 'deja_recu', text: c.text });
+            await appendLead({ post: postKey, name: c.name, slug: c.slug, status: res === 'sent' ? 'dm_envoye' : 'deja_recu', text: c.text });
           }
         } else if (rel === 'pending') {
           if (!state.invited[key]) state.invited[key] = new Date().toISOString();
@@ -352,7 +352,7 @@ async function processPosts(page, cfg, dry, persist) {
             state.invited[key] = new Date().toISOString();
             counters.invite++;
             replies.push({ c, key, type: 'invite' });
-            appendLead({ post: postKey, name: c.name, slug: c.slug, status: 'invite', text: c.text });
+            await appendLead({ post: postKey, name: c.name, slug: c.slug, status: 'invite', text: c.text });
           }
         } else {
           event(postKey, c, 'unknown_relation');
@@ -362,7 +362,7 @@ async function processPosts(page, cfg, dry, persist) {
         log(`      ⚠️  erreur sur ${c.slug} : ${e.message.split('\n')[0]}`);
         event(postKey, c, 'error', e.message.split('\n')[0]);
       } finally {
-        if (!dry) saveState(state);
+        if (!dry) await writeJson(statePath, state);
       }
     }
 
@@ -376,7 +376,7 @@ async function processPosts(page, cfg, dry, persist) {
         try {
           await actions.react(page, SEL, c);
           state.replied[key + '|reaction'] = new Date().toISOString();
-          saveState(state);
+          await writeJson(statePath, state);
           event(postKey, c, 'reacted', c.output.reaction);
         } catch { event(postKey, c, 'reaction_failed'); }
       }
@@ -391,7 +391,7 @@ async function processPosts(page, cfg, dry, persist) {
       try {
         await replyToComment(page, c, text);
         state.replied[rkey] = new Date().toISOString();
-        saveState(state);
+        await writeJson(statePath, state);
         event(postKey, c, 'comment_replied', type);
       } catch { event(postKey, c, 'reply_failed'); }
     }
@@ -403,35 +403,48 @@ async function processPosts(page, cfg, dry, persist) {
 }
 
 async function main() {
-  const args = process.argv.slice(2);
+  const args = Bun.argv.slice(2);
   const watch = args.includes('--watch');
   const dryRunFlag = args.includes('--dry-run');
-  const cfg = loadConfig();
-  const context = await launch({ headless: cfg.headless === true || process.env.HEADLESS === "true" });
-  const stop = async () => { log('Arrêt.'); await context.close().catch(() => {}); process.exit(0); };
+  const cfg = await loadConfig();
+  const context = await launch({ headless: cfg.headless === true || Bun.env.HEADLESS === "true" });
+  let stopping = false;
+  let timer, wake;
+  const stop = async () => {
+    stopping = true;
+    clearTimeout(timer);
+    log('Arrêt.');
+    await context.close().catch(() => {});
+    wake?.();
+  };
   process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
 
   do {
     try {
       await runOnce(context, { dryRunFlag });
     } catch (e) {
       if (e.message === 'SESSION_EXPIRED') {
-        log('🔒 Session LinkedIn expirée ou checkpoint. Lance « npm run login » puis relance.');
+        log('🔒 Session LinkedIn expirée ou checkpoint. Lance « bun run login » puis relance.');
         break;
       }
       log('⚠️  Erreur :', e.message);
     }
-    if (!watch) break;
-    const current = loadConfig();
+    if (!watch || stopping) break;
+    const current = await loadConfig();
     const [wMin, wMax] = current.watchIntervalMinutes || [12, 20];
     const wait = current.pollSeconds ? current.pollSeconds / 60 : rand(wMin, wMax);
     log(`😴 Prochain passage dans ${wait} min (Ctrl+C pour arrêter).`);
-    await sleep(wait * 60e3);
-  } while (true);
+    if (stopping) break;
+    await new Promise(resolve => {
+      wake = resolve;
+      timer = setTimeout(resolve, wait * 60e3);
+    });
+  } while (!stopping);
 
   await context.close().catch(() => {});
 }
 
-if (require.main === module) main();
+if (import.meta.main) await main();
 
-module.exports = { extractComments, getRelation, sendDM, sendInvite, acceptInvite, replyToComment, loadAllComments, prepareDraft, runOnce, SEL };
+export { extractComments, getRelation, sendDM, sendInvite, acceptInvite, replyToComment, loadAllComments, prepareDraft, runOnce, SEL };

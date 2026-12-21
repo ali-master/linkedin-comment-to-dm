@@ -223,7 +223,7 @@
       "parameters": {
         "width": 660,
         "height": 340,
-        "content": "## 1. Avant de lancer\n1. Sur ton ordi : `npm run login` (une fois), puis `npm run server` dans le dossier du bot. Laisse le terminal ouvert.\n2. Ici : **Config**. BOT_URL = `http://localhost:3789` si n8n tourne avec `npx n8n`. Avec Docker : `http://host.docker.internal:3789` (et lance le bot avec HOST=0.0.0.0 et un BOT_TOKEN).\n3. Laisse **DRY_RUN = true**, clique *Test manuel* : regarde la sortie de *Leads du passage*.\n4. Passe DRY_RUN à false et **active** le workflow."
+        "content": "## 1. Avant de lancer\n1. Sur ton ordi : `bun run login` (une fois), puis `bun run server` dans le dossier du bot. Laisse le terminal ouvert.\n2. Ici : **Config**. BOT_URL = `http://localhost:3789` si n8n tourne en local. Avec Docker : `http://host.docker.internal:3789` (et lance le bot avec HOST=0.0.0.0 et un BOT_TOKEN).\n3. Laisse **DRY_RUN = true**, clique *Test manuel* : regarde la sortie de *Leads du passage*.\n4. Passe DRY_RUN à false et **active** le workflow."
       }
     },
     {
