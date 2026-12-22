@@ -1,3 +1,24 @@
+export const commentSelectors = {
+  comment: 'article.comments-comment-entity, article.comments-comment-item, article[data-id^="urn:li:comment"], [componentkey^="CommentComponentReference_urn:li:comment:"]',
+  commentName: '.comments-comment-meta__description-title, .comments-post-meta__name-text, .comments-comment-item__post-meta .hoverable-link-text, a[href*="/in/"] p > span > span[aria-hidden="true"]',
+  commentText: '.comments-comment-item__main-content, .comments-comment-entity__content, .update-components-text, [data-testid="expandable-text-box"]',
+};
+
+// A permalink can also contain recommendations for other posts.
+export function inPost(page, selector) {
+  const id = new URL(page.url()).pathname.match(/\d{19}/)?.[0];
+  if (!id) return selector;
+  const other = ':is([data-urn^="urn:li:activity:"],[data-id*="(activity:"],[componentkey*="(activity:"])' +
+    ':not([data-urn*="activity:' + id + '"],[data-id*="activity:' + id + '"],[componentkey*="activity:' + id + '"])';
+  return ':is(' + selector + '):not(' + other + ',' + other + ' *)';
+}
+
+export async function extractComments(page, threaded = false) {
+  return page.locator(inPost(page, commentSelectors.comment)).evaluateAll(readRows, {
+    threaded, ...commentSelectors,
+  });
+}
+
 // Playwright serializes this whole function into the page. Both readers use the same DOM pass.
 export async function readRows(elements, s) {
   const postSelector = '[role="listitem"],article,[data-urn*="activity:"]';

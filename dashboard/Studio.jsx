@@ -163,7 +163,7 @@ function Inbox({ data, post, choose }) {
             set('');
           }}
           options={data.posts.flatMap((p, i) =>
-            p.mode === 'auto' ? [] : [[i, label(data, i) + ' · ' + number(data.queued[i])]],
+            p.active === false || p.mode === 'auto' ? [] : [[i, label(data, i) + ' · ' + number(data.queued[i])]],
           )}
         />
         <p role="status">{notice}</p>
@@ -230,11 +230,11 @@ export default function Studio({ data, edit, save, pending, refresh }) {
   const live = !data.dryRun && active.some((p) => p.mode === 'auto');
   const sent = data.history.filter((r) => r.statut === 'dm_envoye');
   const invites = data.history.filter((r) => r.statut === 'invite');
-  const ready = data.posts.reduce((n, p, i) => n + (p.mode === 'auto' ? 0 : data.queued[i]), 0);
+  const ready = data.posts.reduce((n, p, i) => n + (p.active === false || p.mode === 'auto' ? 0 : data.queued[i]), 0);
   const draftPost =
-    post >= 0 && data.posts[post] && data.posts[post].mode !== 'auto'
+    post >= 0 && data.posts[post] && data.posts[post].active !== false && data.posts[post].mode !== 'auto'
       ? post
-      : data.posts.findIndex((p) => p.mode !== 'auto');
+      : data.posts.findIndex((p) => p.active !== false && p.mode !== 'auto');
   return (
     <section className="space-y-5">
       <div className="bar">

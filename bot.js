@@ -17,7 +17,8 @@
  *  bun run watch  -> tourne en boucle toutes les 12-20 min
  */
 import { $ } from 'bun';
-import { readRows } from './linkedin-content.js';
+import { commentSelectors, extractComments, inPost } from './linkedin-content.js';
+import { visitCampaign, saveSnapshot } from './activity.js';
 import * as queue from './queue.js';
 import * as actions from './actions.js';
 import { launch } from './browser.js';
@@ -68,9 +69,7 @@ async function isVisible(locator) {
 // ---------------------------------------------------------------- selectors
 // LinkedIn change régulièrement son HTML : tout est regroupé ici pour corriger vite.
 const SEL = {
-  comment: 'article.comments-comment-entity, article.comments-comment-item, article[data-id^="urn:li:comment"], [componentkey^="CommentComponentReference_urn:li:comment:"]',
-  commentName: '.comments-comment-meta__description-title, .comments-post-meta__name-text, .comments-comment-item__post-meta .hoverable-link-text, a[href*="/in/"] p > span > span[aria-hidden="true"]',
-  commentText: '.comments-comment-item__main-content, .comments-comment-entity__content, .update-components-text, [data-testid="expandable-text-box"]',
+  ...commentSelectors,
   loadMore: /load more comments|charger plus de commentaires|afficher plus de commentaires|voir plus de commentaires|more comments/i,
   replyButton: /^(reply|répondre)/i,
   replySubmit: 'button.comments-comment-box__submit-button, button.comments-comment-box__submit-button--cr',
@@ -94,23 +93,15 @@ const SEL = {
 };
 
 // ---------------------------------------------------------------- post page
-async function ensureLoggedIn(page) {
-  await page.goto('https://www.linkedin.com/feed/', { waitUntil: 'domcontentloaded' });
-  if (/\/(login|checkpoint|authwall|uas\/login)/.test(page.url())) {
-    throw new Error('SESSION_EXPIRED');
-  }
-}
-
-async function openPost(page, url) {
-  await page.goto(url, { waitUntil: 'domcontentloaded' });
-  if (/\/(login|checkpoint|authwall|uas\/login)/.test(page.url())) throw new Error('SESSION_EXPIRED');
-  await page.waitForSelector(SEL.comment, { timeout: 6500 }).catch(() => {});
+async function openPost(page, post) {
+  await visitCampaign(page, post);
   await loadAllComments(page);
 }
 
 async function loadAllComments(page) {
-  const rows = page.locator(SEL.comment);
-  const more = page.getByRole('button', { name: SEL.loadMore }).first();
+  const rows = page.locator(inPost(page, SEL.comment));
+  const more = page.getByRole('button', { name: SEL.loadMore })
+    .and(page.locator(inPost(page, 'button,[role="button"]'))).first();
   for (let i = 0; i < 40; i++) {
     const n = await rows.count();
     const clicked = await more.isVisible();
@@ -123,12 +114,6 @@ async function loadAllComments(page) {
     await rows.nth(n).waitFor({ state: 'attached', timeout: 3500 }).catch(() => {});
     if (await rows.count() <= n && (clicked || !(await more.isVisible()))) break;
   }
-}
-
-async function extractComments(page, threaded = false) {
-  return page.$$eval(SEL.comment, readRows, {
-    threaded, comment: SEL.comment, commentName: SEL.commentName, commentText: SEL.commentText,
-  });
 }
 
 async function replyToComment(page, c, text, owner) {
@@ -223,19 +208,25 @@ async function sendDM(page, text, marker, recipient) {
 }
 
 // ---------------------------------------------------------------- main run
-// overrides : { dryRun, posts } envoyés par n8n (POST /run) pour remplacer config.json le temps d'un passage.
+export function allowedOverrides(cfg, posts) {
+  const active = new Set(cfg.posts.filter(p => p.active !== false).map(p => p.url));
+  return validPosts(posts) && posts.every(p => active.has(p.url));
+}
 // Renvoie un rapport structuré : ce qui a été vu et fait, personne par personne.
 async function runOnce(context, { dryRunFlag = false, overrides = {}, config } = {}) {
   const cfg = { ...(config ?? await loadConfig()) };
-  if (Array.isArray(overrides.posts) && overrides.posts.length) cfg.posts = overrides.posts;
+  if (overrides.posts !== undefined) {
+    if (!allowedOverrides(cfg, overrides.posts)) throw new Error('unapproved_campaign');
+    cfg.posts = overrides.posts;
+  }
 
   if (!validPosts(cfg.posts)) throw new Error('Invalid campaign configuration');
   const dry = dryRunFlag || overrides.dryRun === true || cfg.dryRun !== false;
-  const page = await context.newPage();
+  const page = cfg.posts.some(p => p.active !== false) ? await context.newPage() : null;
   try {
     return await processPosts(page, cfg, dry, !dryRunFlag && !overrides.posts);
   } finally {
-    await page.close().catch(() => {});
+    await page?.close().catch(() => {});
   }
 }
 
@@ -262,15 +253,15 @@ async function processPosts(page, cfg, dry, persist) {
   const batches = [];
 
   log(dry ? '🧪 DRY RUN : rien ne sera envoyé.' : '🚀 Passage réel.');
-  await ensureLoggedIn(page);
 
   for (const post of cfg.posts.filter((p) => p.active !== false)) {
     if (outsideHours && post.mode === 'auto') continue;
     const postKey = postKeyOf(post.url);
     log(`📄 Post ${postKey} | mot-clé « ${post.keyword} »`);
-    await openPost(page, post.url);
+    await openPost(page, post);
 
-    const all = await extractComments(page);
+    const all = await extractComments(page, true);
+    if (cfg.mySlug && persist) await saveSnapshot(page, cfg.mySlug, post, all);
     const draft = post.mode !== 'auto';
     const batch = queue.ingest(post, all, cfg, state, persist && (draft || !dry));
     const todo = draft ? [] : batch.pending || queue.pending(post, cfg, state);
@@ -359,7 +350,7 @@ async function processPosts(page, cfg, dry, persist) {
     const publicActions = replies.filter(r => cfg.replyToComments ||
       r.type === 'dm' && (r.c.output.reply || r.c.output.reaction));
     if (dry || !publicActions.length) continue;
-    await openPost(page, post.url);
+    await openPost(page, post);
     for (const { c, key, type } of publicActions) {
       const rkey = key + '|' + type;
       if (type === 'dm' && c.output.reaction && !state.replied[key + '|reaction']) {

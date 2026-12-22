@@ -9,7 +9,6 @@ try {
   for await (const chunk of Bun.stdin.stream()) {
     if (chunk.includes(10) || chunk.includes(13)) break;
   }
-  await page.goto('https://www.linkedin.com/feed/', { waitUntil: 'domcontentloaded' });
   console.log(/linkedin\.com\/feed/.test(page.url()) ? 'Session saved. Try bun run dry.' : 'Login incomplete. Retry bun run login.');
 } finally {
   await context.close();

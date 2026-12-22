@@ -78,7 +78,7 @@ bun run server  # écoute sur http://localhost:3789
 | Appel | Rôle |
 |---|---|
 | `GET /health` | `{ ok, busy, lastRun }` |
-| `POST /run` | Lance un passage et renvoie le rapport. Body facultatif : `{ "dryRun": true, "posts": [...] }` |
+| `POST /run` | Seules les URL des campagnes actives enregistrées sont acceptées, même en simulation. Body facultatif : `{ "dryRun": true, "posts": [...] }` |
 | `GET /leads` | Contenu de `leads.csv` en JSON |
 
 Rapport de `POST /run` (extrait) :

@@ -1,10 +1,7 @@
 import { LinkifyIt } from 'linkify-it';
-import { readRows } from './linkedin-content.js';
+import { readRows, commentSelectors, extractComments, inPost } from './linkedin-content.js';
 import { database } from './queue.js';
-import { SEL, extractComments } from './bot.js';
-
-const analytics = 'main a[href*="/analytics/post-summary/"]';
-const limit = 12;
+import { postKeyOf, validPosts } from './campaigns.js';
 
 const linkify = new LinkifyIt({ fuzzyLink: true, fuzzyEmail: false });
 
@@ -43,12 +40,19 @@ function tables() {
   return db;
 }
 
-function report(owner) {
-  if (!owner) return { posts: [], unique: 0 };
+function activeCampaigns(posts = []) {
+  return posts.filter(p => p.active !== false && validPosts([p]));
+}
+
+function report(owner, campaigns) {
+  const ids = activeCampaigns(campaigns).map(p => postKeyOf(p.url));
+  if (!owner || !ids.length) return { posts: [], unique: 0 };
   const db = tables();
-  const posts = db.query('SELECT details,synced FROM activity WHERE owner=? ORDER BY id DESC').all(owner)
-    .map(row => ({ ...JSON.parse(row.details), synced: row.synced }));
-  const unique = db.query('SELECT count(DISTINCT slug) AS n FROM comments WHERE owner=? AND slug<>owner').get(owner).n;
+  const allowed = JSON.stringify(ids);
+  const posts = db.query('SELECT details,synced FROM activity WHERE owner=? AND id IN (SELECT value FROM json_each(?)) ORDER BY id DESC')
+    .all(owner, allowed).map(row => ({ ...JSON.parse(row.details), synced: row.synced }));
+  const unique = db.query('SELECT count(DISTINCT slug) AS n FROM comments WHERE owner=? AND slug<>owner AND post IN (SELECT value FROM json_each(?))')
+    .get(owner, allowed).n;
   return { posts, unique };
 }
 
@@ -65,7 +69,7 @@ function savePost(owner, post, items) {
     'parent_uid=COALESCE(excluded.parent_uid,comments.parent_uid)');
   db.exec('BEGIN IMMEDIATE');
   try {
-    const partial = post.total == null || items.length < post.total;
+    const partial = post.total == null || items.length !== post.total;
     // Keep previously seen comments when LinkedIn returns a truncated page.
     if (!partial) db.query('DELETE FROM comments WHERE owner=? AND post=?').run(owner, post.id);
     for (const c of items) {
@@ -82,47 +86,37 @@ function savePost(owner, post, items) {
   }
 }
 
-async function cards(page) {
-  return page.locator(analytics).evaluateAll(readRows, { posts: true });
-}
-
 function checkSession(page) {
-  if (/\/(login|checkpoint|authwall|uas\/login)/.test(page.url())) throw new Error('session_expired');
+  if (/\/(login|checkpoint|authwall|uas\/login)/.test(page.url())) throw new Error('SESSION_EXPIRED');
 }
 
-async function discover(page, owner, older) {
-  await page.goto('https://www.linkedin.com/in/' + encodeURIComponent(owner) + '/recent-activity/all/', { waitUntil: 'domcontentloaded' });
+async function visitCampaign(page, campaign) {
+  if (campaign.active === false || !validPosts([campaign])) throw new Error('unapproved_campaign');
+  await page.goto(campaign.url, { waitUntil: 'domcontentloaded' });
   checkSession(page);
-  await page.locator(analytics).first().waitFor({ state: 'attached', timeout: 12000 }).catch(() => {});
+  await page.locator(inPost(page, commentSelectors.comment)).first().waitFor({ state: 'attached', timeout: 6500 }).catch(() => {});
   checkSession(page);
-  if (decodeURIComponent(new URL(page.url()).pathname.split('/')[2]) !== owner) throw new Error('wrong_profile');
-  const seen = new Set(older ? report(owner).posts.filter(post => post.links).map(post => post.id) : []);
-  const posts = new Map();
-  const feed = page.locator('main [role="listitem"],main article');
-  for (let i = 0; i < (older ? 16 : 3); i++) {
-    for (const post of await cards(page)) {
-      if (!seen.has(post.id)) posts.set(post.id, post);
-    }
-    if (posts.size >= limit || (i >= 1 && posts.size && !older)) break;
-    const count = await feed.count();
-    if (!count) break;
-    await feed.last().evaluate(el => el.scrollIntoView({ block: 'start' }));
-    const more = page.getByRole('button', { name: /^(show more (results|posts)|voir plus de résultats)$/i }).first();
-    if (await more.isVisible()) await more.click({ timeout: 2000 }).catch(() => {});
-    const grew = await feed.nth(count).waitFor({ state: 'attached', timeout: 3500 }).then(() => true, () => false);
-    if (!grew) break;
+  if (postKeyOf(page.url()) !== postKeyOf(campaign.url) || !validPosts([{ ...campaign, url: page.url() }])) {
+    throw new Error('post_redirect');
   }
-  if (!posts.size && !older) throw new Error('no_posts');
-  return [...posts.values()].slice(0, limit);
 }
 
-async function collect(page, post) {
-  await page.goto(post.url, { waitUntil: 'domcontentloaded' });
-  checkSession(page);
-  const nodes = page.locator(SEL.comment);
-  await nodes.first().waitFor({ state: 'attached', timeout: 7500 }).catch(() => {});
-  checkSession(page);
-  const expand = page.getByRole('button', { name: /^(see previous replies|view (?:\d+ )?more replies|load more comments|show more comments|voir les réponses précédentes|voir plus de commentaires|charger plus de commentaires)$/i });
+// Reuse the open campaign page. Never visit the profile feed to look up metrics.
+async function saveSnapshot(page, owner, campaign, items) {
+  const id = postKeyOf(campaign.url);
+  if (!/^\d{19}$/.test(id)) return;
+  const anchor = page.locator('main a[href*="/analytics/post-summary/"][href*="' + id + '"]');
+  const [card] = await anchor.first().evaluateAll(readRows, { posts: true });
+  const previous = tables().query('SELECT details FROM activity WHERE owner=? AND id=?').get(owner, id);
+  const prior = previous ? JSON.parse(previous.details) : {};
+  const details = card?.id === id ? card : { total: null };
+  savePost(owner, { ...prior, ...details, id, url: campaign.url,
+    text: details.text || prior.text || campaign.title || '', links: details.text ? details.links : prior.links }, items);
+}
+
+async function collect(page) {
+  const nodes = page.locator(inPost(page, commentSelectors.comment));
+  const expand = page.locator(inPost(page, 'button,[role="button"]')).and(page.getByRole('button', { name: /^(see previous replies|view (?:\d+ )?more replies|load more comments|show more comments|voir les réponses précédentes|voir plus de commentaires|charger plus de commentaires)$/i }));
   const result = new Map();
   let idle = 0;
   for (let round = 0; round < 40 && idle < 2; round++) {
@@ -130,7 +124,6 @@ async function collect(page, post) {
     for (const c of await extractComments(page, true)) {
       if (c.text || c.slug) result.set(c.id || JSON.stringify([c.slug, c.text]), c);
     }
-    if (post.total && result.size >= post.total) break;
     const n = await nodes.count();
     if (!n) break;
     if (await expand.first().isVisible()) {
@@ -145,22 +138,23 @@ async function collect(page, post) {
   return [...result.values()];
 }
 
-async function syncActivity(context, owner, older, progress) {
+async function syncActivity(context, owner, campaigns, progress) {
+  const posts = activeCampaigns(campaigns);
+  progress.total = posts.length;
+  if (!posts.length) return;
   const page = await context.newPage();
   try {
-    const posts = await discover(page, owner, older);
-    progress.total = posts.length;
     for (const post of posts) {
       try {
-        const items = post.total === 0 ? [] : await collect(page, post);
-        savePost(owner, post, items);
+        await visitCampaign(page, post);
+        await saveSnapshot(page, owner, post, await collect(page));
         progress.done++;
       } catch (e) {
-        if (e.message === 'session_expired') throw e;
+        if (e.message === 'SESSION_EXPIRED') throw e;
         progress.failed++;
       }
     }
   } finally { await page.close().catch(() => {}); }
 }
 
-export { report, listComments, syncActivity, savePost };
+export { activeCampaigns, report, listComments, syncActivity, savePost, visitCampaign, saveSnapshot };

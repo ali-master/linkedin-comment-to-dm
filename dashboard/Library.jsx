@@ -6,14 +6,14 @@ import {
   getPaginationRowModel,
   useReactTable,
 } from '@tanstack/react-table';
-import { Search, MessageSquare, Plus } from 'lucide-react';
+import { Search, MessageSquare } from 'lucide-react';
 import { RichText, Button, Select, Card, Empty, Input, number } from './shared';
 import { title, metrics, count } from './post';
 const columns = [
   { accessorKey: 'text', filterFn: (row, id, q) => Rules.norm(row.getValue(id)).includes(Rules.norm(q)) },
   ...Object.keys(metrics).map((accessorKey) => ({ accessorKey })),
 ];
-export default function Library({ posts, select, campaign, data, running }) {
+export default function Library({ posts, select, campaign, running }) {
   const table = useReactTable({
     data: posts,
     columns,
@@ -27,7 +27,7 @@ export default function Library({ posts, select, campaign, data, running }) {
     <Card>
       <div className="bar p-5">
         <h2>
-          پست‌های من{' '}
+          پست‌های کمپین{' '}
           <span className="text-primary text-sm bg-indigo-50 rounded-full px-3">{number(posts.length)}</span>
         </h2>
         <div className="grid gap-3 sm:grid-cols-[220px_auto] max-w-full">
@@ -77,14 +77,7 @@ export default function Library({ posts, select, campaign, data, running }) {
               {number(p.loaded)} {p.partial && (p.total == null ? '(ناقص)' : 'از ' + number(p.total))} کامنت
             </Button>
             <Button className="btn text-primary" onClick={() => campaign(p)}>
-              {data.keys.includes(p.id) ? (
-                'ویرایش کمپین'
-              ) : (
-                <>
-                  <Plus size={16} />
-                  کمپین
-                </>
-              )}
+              ویرایش کمپین
             </Button>
           </div>
         ))}

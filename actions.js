@@ -1,4 +1,4 @@
-import { readRows } from './linkedin-content.js';
+import { readRows, inPost } from './linkedin-content.js';
 import { filePath } from './media.js';
 const clean = value => value.replace(/\s+/g, ' ').trim();
 
@@ -103,7 +103,7 @@ async function targetComment(page, sel, c) {
       return (!data.id || data.id === id) && slug && decodeURIComponent(slug) === data.slug && text === data.text;
     });
     return matches.length === 1 ? matches[0] : null;
-  }, { cards: sel.comment, id: c.id, slug: c.slug, text: c.text, selector: sel.commentText });
+  }, { cards: inPost(page, sel.comment), id: c.id, slug: c.slug, text: c.text, selector: sel.commentText });
   const node = handle.asElement();
   if (!node) throw new Error('comment_not_unique');
   return node;
@@ -130,7 +130,7 @@ async function react(page, sel, c) {
 
 async function reply(page, sel, c, text, owner) {
   async function posted() {
-    const rows = await page.$$eval(sel.comment, readRows, {
+    const rows = await page.$$eval(inPost(page, sel.comment), readRows, {
       threaded: true, comment: sel.comment, commentName: sel.commentName, commentText: sel.commentText,
     });
     return rows.some(r => r.parentId === c.id && r.slug === owner &&

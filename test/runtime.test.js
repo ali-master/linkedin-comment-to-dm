@@ -60,6 +60,14 @@ test('two simultaneous dashboard edits cannot overwrite the same revision', asyn
     const current = await (await fetch(endpoint, {headers})).json();
     expect(current.mySlug).toBe(results[0].ok?'alice':'bob');
     expect((await save('stale')).status).toBe(409);
+    const call = (path, body) => fetch(new URL(path, endpoint), { method: 'POST', headers,
+      body: JSON.stringify({ revision: current.revision, ...body }) });
+    expect((await (await call('/run', {})).json()).skipped).toBe('no_active_posts');
+    const deny = await call('/run', { posts: [campaign], dryRun: true });
+    expect(deny.status).toBe(400);
+    expect((await deny.json()).error).toBe('unapproved_campaign');
+    expect(await (await call('/api/activity/sync', {})).json()).toEqual({ running: false, total: 0 });
+    expect((await call('/api/activity/sync', { older: true })).status).toBe(400);
     expect((await fetch(endpoint, {headers:{...headers,origin:'https://example.org'}})).status).toBe(403);
     expect((await fetch(endpoint, {headers,method:'PUT',body:'{'})).status).toBe(400);
   } finally {

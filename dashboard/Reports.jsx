@@ -1,5 +1,5 @@
 import { threads } from './threads.js';
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import {
   ChevronDown,
@@ -178,7 +178,7 @@ function Comment({ node, depth = 0 }) {
   );
 }
 
-function Discussion({ post, owner, close, campaign, existing }) {
+function Discussion({ post, owner, close, campaign }) {
   const [search, query] = useState('');
   const [only, filter] = useState(false);
   const [limit, more] = useState(30);
@@ -214,7 +214,7 @@ function Discussion({ post, owner, close, campaign, existing }) {
           پست اصلی <ArrowUpLeft size={17} />
         </a>
         <Primary id="usePost" onClick={() => campaign(post)}>
-          {existing ? 'ویرایش کمپین' : 'ساخت کمپین'}
+          ویرایش کمپین
         </Primary>
       </div>
       <Input
@@ -263,53 +263,41 @@ function Discussion({ post, owner, close, campaign, existing }) {
 }
 
 export default function Reports({ data, edit, visible }) {
-  const [auto, toggle] = useState(() => localStorage.getItem('autoSync') !== 'off');
+  const active = data.posts.some(p => p.active !== false);
   const [post, select] = useState(null);
-  const last = useRef(0);
   const owner = data.mySlug;
   const report = useQuery({
-    queryKey: ['activity', owner],
+    queryKey: ['activity', owner, data.revision],
+    enabled: visible,
     queryFn: () => api('/api/activity'),
-    refetchInterval: (q) => (q.state.data?.sync.running ? 2500 : auto && owner ? 60000 : false),
+    refetchInterval: (q) => (q.state.data?.sync.running ? 2500 : visible && active ? 60000 : false),
     refetchOnWindowFocus: true,
   });
   const { posts = [], sync = {}, unique = 0 } = report.data || {};
   const { mutate, isPending, error } = useMutation({
-    mutationFn: (older) => api('/api/activity/sync', 'POST', { revision: data.revision, older }),
+    mutationFn: () => api('/api/activity/sync', 'POST', { revision: data.revision }),
     onSuccess: () => report.refetch(),
   });
   const running = sync.running || isPending;
   const updated = Math.max(0, ...posts.map((p) => p.synced));
-  useEffect(() => {
-    if (!auto || !owner || running || data.busy || !report.isSuccess || document.hidden) return;
-    if (Date.now() - Math.max(updated, last.current, sync.finished || 0) < 900000) return;
-    last.current = Date.now();
-    mutate(false);
-  }, [
-    auto,
-    owner,
-    running,
-    data.busy,
-    report.isSuccess,
-    report.dataUpdatedAt,
-    updated,
-    sync.finished,
-    mutate,
-  ]);
+  const selected = post && posts.find(item => item.id === post.id);
   if (!visible) return null;
   const sum = (k) => posts.reduce((n, p) => n + (p[k] || 0), 0);
   const campaign = (p) => {
     select(null);
-    edit(data.keys.indexOf(p.id), { source: { url: p.url, title: title(p) } });
+    edit(data.keys.indexOf(p.id));
   };
   const issue = report.error || error || (sync.error && new Error(sync.error));
   return (
     <section className="space-y-5" id="overview">
       <div className="bar">
         <div>
-          <h2 className="text-2xl">عملکرد پست‌ها</h2>
+          <h2 className="text-2xl">عملکرد کمپین‌های فعال</h2>
+          <p>فقط پست‌های کمپین‌های فعال بررسی می‌شوند.</p>
           <p aria-live="polite" id="syncStatus">
-            {!owner
+            {!active
+              ? 'برای شروع، در بخش مدیریت کمپین‌ها یک کمپین فعال کنید.'
+              : !owner
               ? 'شناسه پروفایل را در تنظیمات وارد کنید.'
               : running
                 ? 'در حال دریافت پست‌ها و کامنت‌ها… ' +
@@ -322,20 +310,9 @@ export default function Reports({ data, edit, visible }) {
           </p>
         </div>
         <div className="bar">
-          <label className="check text-slate-600">
-            <Switch
-              id="autoSync"
-              checked={auto}
-              onCheckedChange={(on) => {
-                toggle(on);
-                localStorage.setItem('autoSync', on ? 'on' : 'off');
-              }}
-            />
-            هر ۱۵ دقیقه در تب فعال
-          </label>
-          <Primary id="syncNow" disabled={!owner || running} onClick={() => mutate(false)}>
+          <Primary id="syncNow" disabled={!active || !owner || running || data.busy} onClick={() => mutate()}>
             <RefreshCw size={17} className={running ? 'animate-spin' : ''} />
-            همگام‌سازی
+            همگام‌سازی کمپین‌ها
           </Primary>
         </div>
       </div>
@@ -377,22 +354,9 @@ export default function Reports({ data, edit, visible }) {
       />
       {!!posts.length && <Charts posts={posts} sum={sum} select={select} />}
       <Suspense fallback={<p>در حال دریافت فهرست…</p>}>
-        <Library {...{ posts, select, campaign, data, running }} />
+        <Library {...{ posts, select, campaign, running }} />
       </Suspense>
-      <div className="text-center">
-        {sync.older && !running && !sync.total && !issue && <p>پست قدیمی‌تری پیدا نشد.</p>}
-        <Button id="older" className="btn" disabled={running || !owner} onClick={() => mutate(true)}>
-          دریافت پست‌های قدیمی‌تر
-        </Button>
-      </div>
-      {post && (
-        <Discussion
-          post={posts.find((item) => item.id === post.id) || post}
-          {...{ owner, campaign }}
-          existing={data.keys.includes(post.id)}
-          close={() => select(null)}
-        />
-      )}
+      {selected && <Discussion post={selected} {...{ owner, campaign }} close={() => select(null)} />}
     </section>
   );
 }

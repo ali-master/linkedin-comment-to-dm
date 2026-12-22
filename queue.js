@@ -90,7 +90,7 @@ function list(post, before = Number.MAX_SAFE_INTEGER) {
 
 function draft(cfg, id) {
   const row = database().query('SELECT * FROM jobs WHERE id=?').get(id);
-  if (!row || !cfg.posts.some(p => p.mode !== 'auto' && postKeyOf(p.url) === row.post && version(p) === row.version)) return null;
+  if (!row || !cfg.posts.some(p => p.active !== false && p.mode !== 'auto' && postKeyOf(p.url) === row.post && version(p) === row.version)) return null;
   return JSON.parse(row.data);
 }
 

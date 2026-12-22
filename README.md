@@ -34,15 +34,16 @@ The dashboard build runs Vite under Bun. Playwright still controls Chromium and 
 
 To migrate, stop any previous worker or server, keep the same data directory and run the local installation commands above. The existing profile, configuration, state, CSV, media and SQLite files stay in place. Do not run two workers against the same profile.
 
-## Reports and post discovery
+## Campaign reports
 
 The React dashboard uses Tailwind CSS, TanStack Query for fetching and refreshing data, and TanStack Table for searching, sorting and paging through posts. Vite builds the dashboard before `bun run server` and `bun run test`. Use `bun run build` before starting `bun server.js` directly. Docker builds the same assets in a separate stage. The [Cult UI](https://www.cult-ui.com/docs/components) Halo controls and analytics chart are bundled locally under the [MIT license](dashboard/ui/LICENSE). The chart uses Persian dates and numbers.
 
 The dashboard follows your system color scheme until you choose light or dark mode with the header button. The browser remembers your choice. Filters and form menus use [Cult UI Halo Select](https://www.cult-ui.com/docs/components/halo-select).
 
-After signing in, set your LinkedIn profile slug. The reports tab reads your recent activity and identifies posts with owner analytics links. Automatic refresh is enabled by default while the dashboard is visible. It checks for stale data approximately every 15 minutes. Disable it in the reports tab for manual refresh. Each scan reads up to 12 posts. Use the older-posts button to look further back. Older snapshots can be stale and the list is not a full account export.
+Set your LinkedIn profile slug and add a post by its direct link. Only active campaigns are checked. Scheduled runs update the report from the same post page used to read comments. Opening the dashboard only reads local data. Manual refresh visits active campaign links directly and loads discussion threads. Neither path scans your feed or profile activity. Metrics may be missing or reflect an earlier snapshot if the post page does not display them.
 
-- Compare recent posts by impressions, reactions, comments or reposts. Select a bar or a post to search its discussion, hide your own comments, or start a Draft Only campaign. Reading a post does not enroll anyone or run a campaign.
+- Pause or remove a campaign to stop future checks and hide its cached discussion. This does not erase the local history.
+- Compare campaign posts by impressions, reactions, comments or reposts. Select a bar or a post to search its discussion, hide your own comments, or edit the campaign. Refreshing reports does not send messages.
 - Select a post to read the full text. The reader expands LinkedIn's inline text controls before storing the text. Profile mentions, hashtags and web links open separately. Names without a profile link stay plain text. Refresh older snapshots once to collect link destinations.
 - Expand or collapse replies in a discussion. Search keeps the parent comments of matching replies visible for context. Refresh existing posts once to capture parent IDs. The reader uses explicit relationships or nesting when available and estimates depth from indentation on flat LinkedIn layouts. Replies whose parent is unavailable appear at the top level.
 - The interaction breakdown includes loaded comments and replies, including yours. The audience metrics exclude your own profile. The dashboard marks incomplete reads and keeps previous comments until it obtains a complete snapshot.
@@ -60,7 +61,7 @@ Open the two-rule example on the empty dashboard to try the decision builder wit
 | Auto with the global send lock enabled | Inspect eligible profiles and report possible actions without sending. |
 | Auto with the global send lock disabled | Real messages, invitations and configured public actions are possible during active hours. Existing comments can match. |
 
-The default is to keep the global send lock on. The explicit CLI dry run skips local draft creation as well. A request to `POST /run` cannot switch the lock off. An API override can use auto mode only for an identical, active, previously configured auto campaign.
+The default is to keep the global send lock on. The explicit CLI dry run skips local draft creation as well. A request to `POST /run` cannot switch the lock off. Every post URL in a run override must exactly match a saved active campaign, even in dry runs. Auto mode also requires the entire campaign to match the saved configuration.
 
 On a desktop with a visible browser, use the button in the draft inbox to insert a specific draft into a verified connection's chat. This action opens the profile and can upload the attachment to LinkedIn. It does not submit the message, accept invitations, react or reply. It refuses to overwrite an existing message. Review the chat before sending manually. In headless mode, copy the text from the inbox. The dashboard cannot track manual sends as delivery receipts.
 

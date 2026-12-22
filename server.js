@@ -3,7 +3,7 @@ import { launch } from './browser.js';
 import * as queue from './queue.js';
 import * as activity from './activity.js';
 import { upload, maxBytes } from './media.js';
-import { runOnce, prepareDraft } from './bot.js';
+import { runOnce, prepareDraft, allowedOverrides } from './bot.js';
 import { configPath, leadsPath, loadConfig, loadState, writeJson, revision } from './storage.js';
 import { prepareCampaigns, validPosts, postKeyOf } from './campaigns.js';
 
@@ -84,13 +84,13 @@ let nextRun = null;
 let sync = { running: false };
 let reader;
 
-async function syncProfile(owner, older) {
-  sync = { owner, running: true, older, total: 0, done: 0, failed: 0 };
+async function syncProfile(owner, posts) {
+  sync = { owner, running: true, total: posts.length, done: 0, failed: 0 };
   try {
     if (!context) reader = await launch({ headless: true });
-    await activity.syncActivity(context || reader, owner, older, sync);
+    await activity.syncActivity(context || reader, owner, posts, sync);
   } catch (e) {
-    sync.error = ['session_expired', 'no_posts', 'wrong_profile'].includes(e.message) ? e.message : 'sync_failed';
+    sync.error = e.message === 'SESSION_EXPIRED' ? 'session_expired' : 'sync_failed';
   } finally {
     if (reader) await reader.close().catch(() => {});
     reader = null;
@@ -123,7 +123,7 @@ async function execute(overrides, draft = null, cfg) {
   nextRun = null;
   try {
     cfg ??= await loadConfig();
-    if (!context) {
+    if (!context && (draft || (overrides.posts ?? cfg.posts).some(p => p.active !== false))) {
       context = await launch({ headless: Bun.env.HEADLESS === 'true' || cfg.headless === true });
       context.on('close', () => { context = null; });
     }
@@ -185,14 +185,16 @@ async function handle(req, server) {
   }
   if (req.method === 'GET' && route === '/api/dashboard') return send(200, await dashboard());
   if (route === '/api/activity' && req.method === 'GET') {
-    const { mySlug } = await loadConfig();
-    return send(200, { ...activity.report(mySlug), sync: sync.owner === mySlug ? sync : { running: false } });
+    const { mySlug, posts } = await loadConfig();
+    return send(200, { ...activity.report(mySlug, posts), sync: sync.owner === mySlug ? sync : { running: false } });
   }
   if (route === '/api/comments' && req.method === 'GET') {
     const id = params.get('post');
     const offset = Number(params.get('offset'));
     if (!/^\d{19}$/.test(id) || !Number.isSafeInteger(offset) || offset < 0) return send(400, { error: 'invalid_query' });
-    return send(200, activity.listComments((await loadConfig()).mySlug || '', id, offset));
+    const { mySlug, posts } = await loadConfig();
+    if (!activity.activeCampaigns(posts).some(p => postKeyOf(p.url) === id)) return send(404, { error: 'unapproved_campaign' });
+    return send(200, activity.listComments(mySlug || '', id, offset));
   }
   if (req.method === 'POST' && route === '/api/media') {
     try { return send(201, await upload(req)); }
@@ -201,7 +203,7 @@ async function handle(req, server) {
   if (req.method === 'GET' && route === '/api/drafts') {
     const cfg = await loadConfig();
     const post = cfg.posts[Number(params.get('post'))];
-    if (!post || post.mode === 'auto' || params.get('rev') !== revision(cfg)) return send(409, { error: 'stale_config' });
+    if (!post || post.active === false || post.mode === 'auto' || params.get('rev') !== revision(cfg)) return send(409, { error: 'stale_config' });
     return send(200, queue.list(post, Number(params.get('before')) || undefined));
   }
 
@@ -229,7 +231,11 @@ async function change(route, body, cfg) {
   }
   if (route === '/api/activity/sync') {
     if (!cfg.mySlug) return send(400, { error: 'missing_slug' });
-    if (!sync.running) void syncProfile(cfg.mySlug, body.older === true);
+    // Old dashboard tabs still send an automatic discovery request with an "older" flag.
+    if ('older' in body) return send(400, { error: 'discovery_disabled' });
+    const posts = activity.activeCampaigns(cfg.posts);
+    if (!posts.length) return send(200, { running: false, total: 0 });
+    if (!sync.running) void syncProfile(cfg.mySlug, posts);
     return send(202, { running: true });
   }
   if (sync.running) return send(409, { error: 'already_running' });
@@ -270,6 +276,7 @@ async function change(route, body, cfg) {
     return send(200, await dashboard());
   }
   if (body.posts !== undefined && !validPosts(body.posts)) return send(400, { error: 'invalid_posts' });
+  if (body.posts !== undefined && !allowedOverrides(cfg, body.posts)) return send(400, { error: 'unapproved_campaign' });
   if (body.posts?.some(p => p.mode === 'auto')) {
     const approved = cfg.posts.filter(p => p.mode === 'auto' && p.active !== false);
     if (body.posts.some(p => p.mode === 'auto' && !approved.some(a => revision(a) === revision(p)))) {

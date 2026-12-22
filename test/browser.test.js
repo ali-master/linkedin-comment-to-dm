@@ -196,7 +196,7 @@ test.skipIf(!Bun.env.BROWSER_TEST)('offline dashboard and delivery across campai
           ? '<article class="comments-comment-item"><a href="/in/sara/">Sara Test</a><p class="update-components-text">لينك</p>' +
           '<button aria-label="Like" onclick="record(1)">Like</button><button>Reply</button>' +
           '<div contenteditable="true"></div><button type="submit" onclick="record(this.previousElementSibling.innerText)">Submit</button></article>'
-          : '<div componentkey="CommentComponentReference_urn:li:comment:(activity:123,456)">' +
+          : '<div componentkey="CommentComponentReference_urn:li:comment:(activity:' + url.pathname.split('-').pop() + ',456)">' +
             '<a href="/in/sara/"></a><a href="/in/sara/"><p><span><span aria-hidden="true">Sara Test • 1st</span></span></p></a>' +
             '<span data-testid="expandable-text-box">Guide</span></div>') :
         '<main><section><span class="dist-value">1st</span><button>Message</button></section></main>' +
@@ -281,34 +281,52 @@ test.skipIf(!Bun.env.BROWSER_TEST)('offline dashboard and delivery across campai
     expect((await extractComments(flat))[0].slug).toBeNull();
     await flat.close();
     const postId = '7473339094333464576';
+    const campaign = { url: 'https://www.linkedin.com/feed/update/urn:li:activity:' + postId + '/', mode: 'draft', dm: 'Test' };
+    const paused = { ...campaign, url: campaign.url.replace(postId, '7473339094333464577'), active: false };
+    const campaigns = [campaign, paused];
+    const visits = [];
     const address = '/analytics/post-summary/urn:li:activity:' + postId + '/';
     await account.route('**/*', route => {
-      const profile = route.request().url().includes('recent-activity');
+      visits.push(route.request().url());
       const card = '<article class="comments-comment-item" data-id="a"><a href="/in/sara/">Sara</a>' +
         '<p class="update-components-text">👋 Ali <a href="/in/ali/"><strong>Ali</strong></a><br>ممنونم بابت جزئیات' +
         '<button aria-hidden="true" data-testid="expandable-text-button" onclick="setTimeout(() => this.replaceWith(&quot; ادامه‌ی نظر https://example.com/doc، ممنون&quot;), 80)">… more</button>' +
         '</p><button onclick="this.parentElement.remove()">More</button></article>';
-      const html = profile
-        ? '<main><div role="listitem"><p>Repost</p></div><div role="listitem"><span data-testid="expandable-text-box">Demo project ' +
+      const html = '<main><div role="listitem"><p>Repost</p></div><div role="listitem"><span data-testid="expandable-text-box">Demo project ' +
           '<a href="https://www.linkedin.com/safety/go/?url=https%3A%2F%2Fexample.org%2Fdetail%3Fa%3D1%26b%3D2">Resource</a>' +
           '<button onclick="this.replaceWith(&quot; full description&quot;)">… voir plus</button></span>' +
           '<button><svg id="comment-feed-compact"></svg>2</button><button><svg id="praise-consumption-feed-compact"></svg>18</button>' +
           '<button><svg id="repost-feed-compact"></svg>3</button><p>1,234 impressions</p><a href="' + address + '">Analytics</a></div></main>'
-        : card + '<button onclick="this.nextElementSibling.firstChild.className=&quot;comments-comment-item&quot;;this.remove()">See previous replies</button>' +
+        + '<article class="comments-comment-item" data-id="urn:li:comment:(activity:7473339094333464577,2)">' +
+          '<a href="/in/other/">Other</a><p class="update-components-text">Other post</p></article>'
+        + card + '<button onclick="this.nextElementSibling.firstChild.className=&quot;comments-comment-item&quot;;this.remove()">See previous replies</button>' +
           '<section><article class="waiting" data-id="b" data-parent-id="a"><a href="/in/me/"></a><a href="/in/me/"><p>Me</p></a>' +
           '<p class="update-components-text">Thanks</p></article></section>';
       return route.fulfill({ contentType: 'text/html; charset=utf-8', body: html });
     });
     const progress = { failed: 0, done: 0 };
-    await syncActivity(account, 'me', false, progress);
+    await syncActivity(account, 'me', [paused], progress);
+    expect(visits).toEqual([]);
+    await syncActivity(account, 'me', campaigns, progress);
+    expect(visits).toEqual([campaign.url]);
+    expect(progress.total).toBe(1);
     expect(progress.done).toBe(1);
     expect(progress.failed).toBe(0);
-    expect(report('me').posts[0].reactions).toBe(18);
-    expect(report('me').posts[0].loaded).toBe(2);
-    expect(report('me').posts[0].mine).toBe(1);
-    expect(report('me').unique).toBe(1);
-    expect(report('other').posts.length).toBe(0);
-    await writeJson(configPath, { ...(await loadConfig()), mySlug: 'me', autoRun: false, dryRun: true });
+    expect(report('me', campaigns).posts[0].reactions).toBe(18);
+    expect(report('me', campaigns).posts[0].loaded).toBe(2);
+    expect(report('me', campaigns).posts[0].mine).toBe(1);
+    expect(report('me', campaigns).unique).toBe(1);
+    expect(report('other', campaigns).posts.length).toBe(0);
+    const updated = { ...(await loadConfig()), posts: campaigns, mySlug: 'me', autoRun: false, dryRun: true };
+    await writeJson(configPath, updated);
+    await expect(runOnce(account, { config: updated, overrides: { posts: [{ ...paused, active: true }] } })).rejects.toThrow('unapproved_campaign');
+    expect(visits).toEqual([campaign.url]);
+    const result = await runOnce(account, { config: updated });
+    expect(result.posts).toHaveLength(1);
+    expect(result.posts[0].comments).toBe(1);
+    expect(visits).toEqual([campaign.url, campaign.url]);
+    const forbidden = await fetch(base + '/api/comments?post=7473339094333464577&offset=0', {headers:{'x-bot-token':'fixture'}});
+    expect(forbidden.status).toBe(404);
     await ui.click('#refresh');
     await ui.waitForSelector('.postLabel');
     expect(await ui.innerText('#views')).toBe('۱٬۲۳۴');
@@ -353,18 +371,18 @@ test.skipIf(!Bun.env.BROWSER_TEST)('offline dashboard and delivery across campai
     await ui.click('#discussion .close');
     const scans = [];
     await ui.route('**/api/activity/sync', route => {
-      scans.push(route.request().postDataJSON().older);
+      scans.push(route.request().postDataJSON());
       return route.fulfill({ json: { running: true } });
     });
     await ui.route('**/api/activity', route => route.fulfill({
-      json: { ...report('me'), posts: report('me').posts.map(p => ({ ...p, synced: 1 })), sync: {} },
+      json: { ...report('me', campaigns), posts: report('me', campaigns).posts.map(p => ({ ...p, synced: 1 })), sync: {} },
     }));
-    await ui.click('[data-control=autoSync]');
     await Promise.all([ui.waitForResponse('**/api/activity'), ui.click('#refresh')]);
-    expect(scans).toEqual([]);
-    await Promise.all([ui.waitForResponse('**/api/activity/sync'), ui.click('[data-control=autoSync]')]);
-    await Promise.all([ui.waitForResponse('**/api/activity/sync'), ui.click('#older')]);
-    expect(scans).toEqual([false, true]);
+    expect(await ui.locator('#autoSync,#older').count()).toBe(0);
+    expect(scans).toHaveLength(0);
+    await Promise.all([ui.waitForResponse('**/api/activity/sync'), ui.click('#syncNow')]);
+    expect(scans).toHaveLength(1);
+    expect(Object.keys(scans[0])).toEqual(['revision']);
     expect(errors).toEqual([]);
     await account.close();
   } finally {
