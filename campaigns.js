@@ -1,3 +1,6 @@
+import { compile, fill, norm, matcher } from './rules.js';
+import { validFile } from './media.js';
+
 function postKeyOf(url) {
   const parsed = new URL(url);
   return parsed.pathname.match(/\d{19}/)?.[0] || url;
@@ -70,9 +73,6 @@ function isResourceUrl(value) {
     return false;
   }
 }
-
-import { compile, fill, norm, matcher } from './rules.js';
-import { validFile } from './media.js';
 
 function validAction(a, fallback) {
   if (!a || typeof a !== 'object') return false;
